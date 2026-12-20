@@ -26,6 +26,8 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private var restarting=false
  private var wakePhraseCount=0
  private var lastWakePhraseAt=0L
+ private var speechStartedAt=0L
+ private var maxSpeechLevel=0f
  private var wakeLock:PowerManager.WakeLock?=null
 
  override fun onCreate(){
@@ -51,12 +53,12 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
    recognizer=SpeechRecognizer.createSpeechRecognizer(this)
    recognizer?.setRecognitionListener(object:RecognitionListener{
     override fun onReadyForSpeech(params:Bundle?){listening=true}
-    override fun onBeginningOfSpeech(){}
-    override fun onRmsChanged(rmsdB:Float){}
+    override fun onBeginningOfSpeech(){speechStartedAt=System.currentTimeMillis();maxSpeechLevel=0f}
+    override fun onRmsChanged(rmsdB:Float){if(rmsdB>maxSpeechLevel)maxSpeechLevel=rmsdB}
     override fun onBufferReceived(buffer:ByteArray?){}
     override fun onEndOfSpeech(){listening=false}
     override fun onError(error:Int){listening=false;scheduleRestart(if(error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)1500 else 900)}
-    override fun onResults(results:Bundle?){listening=false;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(awaitingCommand){val command=words.firstOrNull().orEmpty().trim();if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)}else{val phrase=words.any{isExactWake(it)};if(phrase){val now=System.currentTimeMillis();if(now-lastWakePhraseAt>15000L)wakePhraseCount=0;lastWakePhraseAt=now;wakePhraseCount++;if(wakePhraseCount>=3)wakeUp()else scheduleRestart(350)}else{wakePhraseCount=0;lastWakePhraseAt=0L;scheduleRestart(400)}}}
+    override fun onResults(results:Bundle?){listening=false;val speechDuration=System.currentTimeMillis()-speechStartedAt;val clearSpeech=speechDuration>=500L&&maxSpeechLevel>=2.5f;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(awaitingCommand){val command=words.firstOrNull().orEmpty().trim();if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)}else{val phrase=clearSpeech&&words.any{isExactWake(it)};if(phrase){val now=System.currentTimeMillis();if(now-lastWakePhraseAt>15000L)wakePhraseCount=0;lastWakePhraseAt=now;wakePhraseCount++;if(wakePhraseCount>=3)wakeUp()else scheduleRestart(350)}else{wakePhraseCount=0;lastWakePhraseAt=0L;scheduleRestart(400)}}}
     override fun onPartialResults(results:Bundle?){/* Partial transcripts never activate MILA. */}
     override fun onEvent(eventType:Int,params:Bundle?){}
    })
@@ -68,6 +70,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  }
  private fun startListening(){
   if((triggered&&!awaitingCommand)||listening||recognizer==null)return
+  speechStartedAt=0L;maxSpeechLevel=0f
   val req=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
