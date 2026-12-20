@@ -213,7 +213,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   }
  }
 
- LaunchedEffect(voiceInput){if(voiceInput.isNotBlank()){val spoken=voiceInput;voiceInput="";if(page==Page.CAMERA){val answer="Локальная Qwen3 сейчас работает с текстом. В MILA пока нет установленной офлайн-модели зрения, поэтому я не могу честно описать кадр камеры.";msgs.add(Msg(spoken,true));msgs.add(Msg(answer,false));if(voiceSession){say(answer);launchListening()}}}}
+ LaunchedEffect(voiceInput){if(voiceInput.isNotBlank()){val spoken=voiceInput;voiceInput="";if(page==Page.CAMERA){val answer="Локальная Qwen3 сейчас работает с текстом. В MILA пока нет установленной офлайн-модели зрения, поэтому я не могу честно описать кадр камеры.";msgs.add(Msg(spoken,true));msgs.add(Msg(answer,false));if(voiceSession){say(answer);launchListening()}}else{draft=spoken;send(spoken)}}}
  Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF24152F),bg,Color(0xFF160D20)))).statusBarsPadding().navigationBarsPadding()){
   Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){Orb(42);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("M I L A",color=white,fontSize=20.sp,fontWeight=FontWeight.Bold,letterSpacing=2.sp);Text(page.name+"  ·  "+status,color=muted,fontSize=8.sp)};Icon(Icons.Default.MoreHoriz,null,tint=blue)}
   Box(Modifier.weight(1f).fillMaxWidth()){
