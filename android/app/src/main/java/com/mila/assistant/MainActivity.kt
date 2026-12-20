@@ -240,7 +240,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
     if(voiceSession&&voice&&ttsReady){
      val streamedCount=java.util.concurrent.atomic.AtomicInteger(0)
      val answer=MilaLocalAi.replyStreaming(prompt){chunk,isFinal->
-      streamedCount.incrementAndGet()
+      val chunkIndex=streamedCount.incrementAndGet()
       android.os.Handler(android.os.Looper.getMainLooper()).post{
        if(voiceSession&&voice){
         if(isFinal){
@@ -251,7 +251,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
          })
         }
         val utteranceId=if(isFinal)"mila_stream_final" else "mila_stream_"+System.nanoTime()
-        val result=tts.speak(chunk,if(streamedCount.get()==1)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,utteranceId)
+        val result=tts.speak(chunk,if(chunkIndex==1)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,utteranceId)
         if(result==TextToSpeech.ERROR){status="ОШИБКА ПОТОКОВОГО ГОЛОСА"}
        }
       }
