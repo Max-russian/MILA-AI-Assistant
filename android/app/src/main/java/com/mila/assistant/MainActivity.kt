@@ -229,10 +229,42 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
   }else contactsPermission.launch(Manifest.permission.READ_CONTACTS)
   return
  }
- msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {
-  val localReply=if(localModelReady)runCatching{if(!localAiReady){MilaLocalAi.initialize(c,msgs.dropLast(1).takeLast(20).map{MilaTurn(it.text,it.user)});localAiReady=true};val webContext=withContext(Dispatchers.IO){searchMilaWeb(q)};val prompt=if(webContext.isBlank())q else "Вопрос: $q\n\nРезультаты веб-поиска:\n$webContext\n\nИспользуй результаты как контекст, не выдумывай факты и ответь по-русски.";MilaLocalAi.reply(prompt)}.getOrElse{"Ошибка локальной модели: "+(it.message?.take(160)?:"неизвестная ошибка")} else "Сначала скачай локальную модель Qwen3 в настройках MILA.";
-  localReply
-};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";say(reply)}}
+ msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{
+  var streamedVoiceReply=false
+  val action=phoneCommand(c,q)
+  val reply=if(action!=null)action else {
+   val localReply=if(localModelReady)runCatching{
+    if(!localAiReady){MilaLocalAi.initialize(c,msgs.dropLast(1).takeLast(20).map{MilaTurn(it.text,it.user)});localAiReady=true}
+    val webContext=withContext(Dispatchers.IO){searchMilaWeb(q)}
+    val prompt=if(webContext.isBlank())q else "Вопрос: $q\n\nРезультаты веб-поиска:\n$webContext\n\nИспользуй результаты как контекст, не выдумывай факты и ответь по-русски."
+    if(voiceSession&&voice&&ttsReady){
+     val streamedCount=java.util.concurrent.atomic.AtomicInteger(0)
+     val answer=MilaLocalAi.replyStreaming(prompt){chunk,isFinal->
+      streamedCount.incrementAndGet()
+      android.os.Handler(android.os.Looper.getMainLooper()).post{
+       if(voiceSession&&voice){
+        if(isFinal){
+         tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
+          override fun onStart(id:String?){}
+          override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession)launchListening()}}
+          override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ ТЕБЯ";launchListening()}}}
+         })
+        }
+        val utteranceId=if(isFinal)"mila_stream_final" else "mila_stream_"+System.nanoTime()
+        val result=tts.speak(chunk,if(streamedCount.get()==1)TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,null,utteranceId)
+        if(result==TextToSpeech.ERROR){status="ОШИБКА ПОТОКОВОГО ГОЛОСА"}
+       }
+      }
+     }
+     streamedVoiceReply=streamedCount.get()>0
+     answer
+    }else MilaLocalAi.reply(prompt)
+   }.getOrElse{"Ошибка локальной модели: "+(it.message?.take(160)?:"неизвестная ошибка")} else "Сначала скачай локальную модель Qwen3 в настройках MILA."
+   localReply
+  }
+  msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА"
+  if(streamedVoiceReply)status="ОТВЕЧАЮ ГОЛОСОМ" else say(reply)
+ }
  fun loadLocalAi(){
   if(!localModelReady||localAiReady||localAiBusy)return
   scope.launch{
