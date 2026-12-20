@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mila_accessibility_description">MILA использует доступ специальных возможностей только для команд, которые вы ей явно задаёте, и для снимка экрана по вашему запросу.</string>
+</resources>
