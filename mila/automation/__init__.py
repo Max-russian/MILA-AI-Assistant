@@ -1,0 +1,1 @@
+"""Explicitly allowlisted desktop actions."""
