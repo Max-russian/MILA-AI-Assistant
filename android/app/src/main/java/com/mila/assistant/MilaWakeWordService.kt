@@ -1,75 +1,110 @@
 package com.mila.assistant
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import org.json.JSONArray
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.ZipInputStream
 
 /**
- * Background wake-word listener.
- *
- * SpeechRecognizer accepts one utterance at a time. We reuse the same instance and
- * restart it after each result instead of destroying/recreating it every second.
- * The wake phrase is accepted once; requiring three repetitions made the microphone
- * cycle repeatedly and was unnecessarily difficult to use.
+ * One continuous AudioRecord stream.
+ * Vosk performs local phrase spotting and command transcription on the same PCM stream.
+ * Android SpeechRecognizer is deliberately not used in this service.
  */
-class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
+class MilaWakeWordService : Service() {
     companion object {
         const val ACTION_STOP = "com.mila.assistant.STOP_WAKE_WORD"
         private const val CHANNEL = "mila_wake_word"
         private const val FOREGROUND_ID = 7401
         private const val WAKE_ID = 7402
         private const val ACTION_VOICE_COMMAND = "com.mila.assistant.VOICE_COMMAND"
+        private const val SAMPLE_RATE = 16000
+        private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
+        private const val MODEL_ZIP = "vosk-model-small-ru-0.22.zip"
+        private const val MODEL_DIR = "vosk-model-small-ru-0.22"
     }
 
     private enum class Phase { WAKE, SPEAKING, COMMAND, STOPPED }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var phase = Phase.WAKE
+    private val executor = Executors.newSingleThreadExecutor()
+    private val running = AtomicBoolean(false)
+    @Volatile private var phase = Phase.WAKE
+    private var tts: android.speech.tts.TextToSpeech? = null
     private var ttsReady = false
-    private var recognizerReady = false
-    private var restartPending = false
-    private var commandErrors = 0
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var audioRecord: AudioRecord? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var model: Model? = null
+    private var pendingAck = false
     private var lastWakeAt = 0L
-    private var pendingWakeSpeech = false
-
-    private val restartRunnable = Runnable {
-        restartPending = false
-        when (phase) {
-            Phase.WAKE, Phase.COMMAND -> startListening()
-            else -> Unit
-        }
-    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForegroundCompat()
+        startForegroundCompat("Подготавливаю локальное распознавание")
         try {
             wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MILA:WakeWord")
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MILA:ContinuousAudio")
                 .apply { setReferenceCounted(false); acquire() }
         } catch (_: Exception) { }
 
-        tts = TextToSpeech(this, this)
-        createRecognizer()
-        updateNotification("Скажи «Привет, Мила»")
+        tts = android.speech.tts.TextToSpeech(this) { status ->
+            handler.post {
+                ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    try {
+                        tts?.language = Locale("ru", "RU")
+                        tts?.setSpeechRate(0.98f)
+                        tts?.setPitch(1.06f)
+                        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) { }
+                            override fun onDone(utteranceId: String?) {
+                                if (utteranceId == "mila_wake_ack") handler.post {
+                                    if (phase == Phase.SPEAKING) phase = Phase.COMMAND
+                                    updateNotification("Слушаю твою команду")
+                                }
+                            }
+                            override fun onError(utteranceId: String?) {
+                                if (utteranceId == "mila_wake_ack") handler.post {
+                                    if (phase == Phase.SPEAKING) phase = Phase.COMMAND
+                                    updateNotification("Слушаю твою команду")
+                                }
+                            }
+                        })
+                    } catch (_: Exception) { ttsReady = false }
+                    if (pendingAck && phase == Phase.SPEAKING) speakAcknowledgement()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -79,13 +114,23 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            notifyUser("На телефоне недоступно распознавание речи")
-            stopSelf()
-            return START_NOT_STICKY
+        if (running.compareAndSet(false, true)) {
+            phase = Phase.WAKE
+            executor.execute {
+                try {
+                    val modelFolder = ensureModel()
+                    if (!running.get()) return@execute
+                    updateNotification("Загружаю локальную русскую модель")
+                    model = Model(modelFolder.absolutePath)
+                    updateNotification("Модель готова. Скажи «Привет, Мила»")
+                    runContinuousAudio()
+                } catch (e: Exception) {
+                    updateNotification("Ошибка голосового движка: ${e.message?.take(90) ?: "неизвестно"}")
+                    running.set(false)
+                    stopSelf()
+                }
+            }
         }
-        if (recognizer == null) createRecognizer()
-        if (phase == Phase.WAKE) scheduleRestart(350)
         return START_STICKY
     }
 
@@ -98,263 +143,258 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun startForegroundCompat() {
+    private fun startForegroundCompat(message: String) {
         val open = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        val pending = PendingIntent.getActivity(
-            this, FOREGROUND_ID, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pending = PendingIntent.getActivity(this, FOREGROUND_ID, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("MILA активна")
-            .setContentText("Ожидаю фразу «Привет, Мила»")
+            .setContentTitle("MILA · голосовая активация")
+            .setContentText(message)
             .setContentIntent(pending)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                FOREGROUND_ID,
-                notification,
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(FOREGROUND_ID, notification)
-        }
+            startForeground(FOREGROUND_ID, notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else startForeground(FOREGROUND_ID, notification)
     }
 
-    override fun onInit(status: Int) {
-        if (status != TextToSpeech.SUCCESS) {
-            ttsReady = false
-            if (pendingWakeSpeech && phase == Phase.SPEAKING) beginCommandListening()
-            return
+    private fun updateNotification(message: String) {
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val open = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        ttsReady = true
-        try {
-            tts?.language = Locale("ru", "RU")
-            tts?.setSpeechRate(0.98f)
-            tts?.setPitch(1.06f)
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) { }
-                override fun onDone(utteranceId: String?) {
-                    if (utteranceId == "mila_wake_ack") handler.post { beginCommandListening() }
-                }
-                override fun onError(utteranceId: String?) {
-                    if (utteranceId == "mila_wake_ack") handler.post { beginCommandListening() }
-                }
-            })
-        } catch (_: Exception) {
-            ttsReady = false
-        }
-        if (pendingWakeSpeech && phase == Phase.SPEAKING) speakWakeAcknowledgement()
+        val pending = PendingIntent.getActivity(this, FOREGROUND_ID, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(FOREGROUND_ID, Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("MILA · голосовая активация")
+            .setContentText(message)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .build())
     }
 
-    private fun createRecognizer() {
-        destroyRecognizer()
-        try {
-            recognizer = if (
-                Build.VERSION.SDK_INT >= 31 &&
-                SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-            ) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(this)
+    private fun ensureModel(): File {
+        val target = File(filesDir, MODEL_DIR)
+        if (File(target, "conf/model.conf").exists() && File(target, "am").exists()) return target
+
+        val zipFile = File(filesDir, MODEL_ZIP)
+        if (!zipFile.exists() || zipFile.length() < 5_000_000L) downloadModel(zipFile)
+        val temp = File(filesDir, "${MODEL_DIR}.extracting")
+        if (temp.exists()) temp.deleteRecursively()
+        temp.mkdirs()
+
+        ZipInputStream(BufferedInputStream(zipFile.inputStream())).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!running.get()) throw InterruptedException("Загрузка остановлена")
+                val raw = entry.name.replace('\\', '/')
+                val relative = raw.substringAfter('/', "")
+                if (relative.isNotBlank()) {
+                    val out = File(temp, relative)
+                    val canonicalRoot = temp.canonicalPath + File.separator
+                    if (!out.canonicalPath.startsWith(canonicalRoot)) throw SecurityException("Некорректный путь модели")
+                    if (entry.isDirectory) out.mkdirs() else {
+                        out.parentFile?.mkdirs()
+                        FileOutputStream(out).use { output -> zip.copyTo(output, 64 * 1024) }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
             }
-            recognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: android.os.Bundle?) {
-                    recognizerReady = true
+        }
+        if (!File(temp, "conf/model.conf").exists() || !File(temp, "am").exists()) {
+            temp.deleteRecursively()
+            throw IllegalStateException("Архив русской модели повреждён")
+        }
+        if (target.exists()) target.deleteRecursively()
+        if (!temp.renameTo(target)) throw IllegalStateException("Не удалось установить голосовую модель")
+        return target
+    }
+
+    private fun downloadModel(file: File) {
+        var attempt = 0
+        while (attempt < 3 && running.get()) {
+            attempt++
+            val existing = if (file.exists()) file.length() else 0L
+            val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20000
+                readTimeout = 60000
+                if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
+            }
+            try {
+                connection.connect()
+                val code = connection.responseCode
+                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                    throw IllegalStateException("Сервер модели ответил HTTP $code")
                 }
-                override fun onBeginningOfSpeech() { }
-                override fun onRmsChanged(rmsdB: Float) { }
-                override fun onBufferReceived(buffer: ByteArray?) { }
-                override fun onEndOfSpeech() { }
-                override fun onError(error: Int) {
-                    recognizerReady = false
-                    if (phase == Phase.WAKE || phase == Phase.COMMAND) {
-                        if (phase == Phase.COMMAND) {
-                            commandErrors++
-                            if (commandErrors >= 3) {
-                                returnToWakeMode("Не расслышала команду. Скажи «Привет, Мила» ещё раз")
-                                return
+                val append = code == HttpURLConnection.HTTP_PARTIAL && existing > 0
+                val total = if (append) {
+                    connection.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                } else connection.contentLengthLong
+                if (!append && file.exists()) file.delete()
+                BufferedInputStream(connection.inputStream).use { input ->
+                    FileOutputStream(file, append).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var read: Int
+                        var lastUpdate = 0L
+                        while (input.read(buffer).also { read = it } >= 0) {
+                            if (!running.get()) throw InterruptedException("Загрузка остановлена")
+                            output.write(buffer, 0, read)
+                            val now = System.currentTimeMillis()
+                            if (now - lastUpdate > 1200L) {
+                                lastUpdate = now
+                                val downloaded = file.length()
+                                val pct = if (total > 0) (downloaded * 100 / total).toInt().coerceIn(0, 99) else -1
+                                updateNotification(if (pct >= 0) "Скачиваю русскую модель: $pct%" else "Скачиваю русскую модель…")
                             }
-                        }
-                        val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1300L else 750L
-                        if (error == SpeechRecognizer.ERROR_CLIENT ||
-                            error == SpeechRecognizer.ERROR_SERVER ||
-                            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
-                        ) {
-                            scheduleRecreate(delay)
-                        } else {
-                            scheduleRestart(delay)
                         }
                     }
                 }
-                override fun onResults(results: android.os.Bundle?) {
-                    recognizerReady = false
-                    val phrases = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        .orEmpty()
-                    val heard = phrases.firstOrNull().orEmpty().trim()
-                    when (phase) {
-                        Phase.WAKE -> {
-                            if (phrases.any { isExactWake(it) }) {
-                                val now = System.currentTimeMillis()
-                                if (now - lastWakeAt > 2500L) {
-                                    lastWakeAt = now
-                                    onWakeDetected()
-                                } else {
-                                    scheduleRestart(450)
-                                }
-                            } else {
-                                scheduleRestart(350)
+                if (total > 0 && file.length() < total) throw java.io.IOException("Загрузка модели оборвалась")
+                if (file.length() < 5_000_000L) throw java.io.IOException("Слишком маленький файл модели")
+                return
+            } catch (e: Exception) {
+                if (e is InterruptedException) throw e
+                if (attempt >= 3) throw e
+                Thread.sleep(1000L * attempt)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw java.io.IOException("Не удалось скачать русскую модель")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun runContinuousAudio() {
+        val minBytes = AudioRecord.getMinBufferSize(SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBytes <= 0) throw IllegalStateException("Телефон не поддерживает аудиоформат 16 кГц")
+        val bufferSamples = maxOf(2048, minBytes / 2)
+        val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+            bufferSamples * 2)
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            throw IllegalStateException("Не удалось открыть микрофон. Проверь разрешение и другие приложения.")
+        }
+        audioRecord = recorder
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+            }
+            if (AutomaticGainControl.isAvailable()) {
+                gainControl = AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true }
+            }
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
+            }
+        } catch (_: Exception) { }
+
+        var activeRecognizer: Recognizer? = null
+        var recognizerPhase: Phase? = null
+        val samples = ShortArray(bufferSamples)
+        try {
+            recorder.startRecording()
+            while (running.get() && phase != Phase.STOPPED) {
+                val count = recorder.read(samples, 0, samples.size)
+                if (count <= 0) {
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT) throw IllegalStateException("Аудиопоток был отключён системой")
+                    continue
+                }
+                val currentPhase = phase
+                if (currentPhase == Phase.SPEAKING || currentPhase == Phase.STOPPED) continue
+                if (recognizerPhase != currentPhase) {
+                    try { activeRecognizer?.close() } catch (_: Exception) { }
+                    val currentModel = model ?: throw IllegalStateException("Модель не загружена")
+                    activeRecognizer = if (currentPhase == Phase.WAKE) {
+                        Recognizer(currentModel, SAMPLE_RATE.toFloat(), JSONArray().put("привет мила").toString())
+                    } else {
+                        Recognizer(currentModel, SAMPLE_RATE.toFloat())
+                    }
+                    recognizerPhase = currentPhase
+                }
+                val recognizer = activeRecognizer ?: continue
+                if (recognizer.acceptWaveForm(samples.copyOf(count), count)) {
+                    val result = JSONObject(recognizer.result).optString("text").trim()
+                    if (currentPhase == Phase.WAKE) {
+                        if (isWakePhrase(result)) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastWakeAt > 2500L) {
+                                lastWakeAt = now
+                                phase = Phase.SPEAKING
+                                handler.post { onWakeDetected() }
                             }
                         }
-                        Phase.COMMAND -> {
-                            if (heard.isNotBlank()) {
-                                commandErrors = 0
-                                deliverCommand(heard)
-                            } else {
-                                commandErrors++
-                                if (commandErrors >= 3) {
-                                    returnToWakeMode("Не расслышала. Когда будешь готов, скажи «Привет, Мила»")
-                                } else {
-                                    scheduleRestart(450)
-                                }
-                            }
-                        }
-                        else -> Unit
+                    } else if (currentPhase == Phase.COMMAND && result.isNotBlank()) {
+                        handler.post { deliverCommand(result) }
+                        phase = Phase.STOPPED
                     }
                 }
-                override fun onPartialResults(results: android.os.Bundle?) {
-                    // Partial transcripts are intentionally ignored to avoid false activation.
-                }
-                override fun onEvent(eventType: Int, params: android.os.Bundle?) { }
-            })
-        } catch (_: Exception) {
-            recognizer = null
-            recognizerReady = false
-            scheduleRecreate(1500)
-        }
-    }
-
-    private fun buildRecognitionIntent(): Intent =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1100)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750)
-        }
-
-    private fun startListening() {
-        if (phase != Phase.WAKE && phase != Phase.COMMAND) return
-        val current = recognizer
-        if (current == null) {
-            scheduleRecreate(900)
-            return
-        }
-        if (recognizerReady) return
-        try {
-            current.startListening(buildRecognitionIntent())
-        } catch (_: Exception) {
-            scheduleRestart(1100)
-        }
-    }
-
-    private fun scheduleRestart(delayMs: Long) {
-        if (phase != Phase.WAKE && phase != Phase.COMMAND) return
-        if (restartPending) return
-        restartPending = true
-        handler.postDelayed(restartRunnable, delayMs)
-    }
-
-    private fun scheduleRecreate(delayMs: Long) {
-        if (phase == Phase.STOPPED || restartPending) return
-        restartPending = true
-        handler.postDelayed({
-            restartPending = false
-            if (phase == Phase.WAKE || phase == Phase.COMMAND) {
-                createRecognizer()
-                startListening()
             }
-        }, delayMs)
+        } finally {
+            try { activeRecognizer?.close() } catch (_: Exception) { }
+            try { recorder.stop() } catch (_: Exception) { }
+            recorder.release()
+            audioRecord = null
+            releaseAudioEffects()
+        }
+    }
+
+    private fun isWakePhrase(value: String): Boolean {
+        val normalized = value.lowercase(Locale("ru"))
+            .replace('ё', 'е')
+            .replace(Regex("[^а-я\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return normalized == "привет мила"
     }
 
     private fun onWakeDetected() {
-        if (phase != Phase.WAKE) return
-        phase = Phase.SPEAKING
-        handler.removeCallbacks(restartRunnable)
-        restartPending = false
-        destroyRecognizer()
-        commandErrors = 0
-        pendingWakeSpeech = true
+        if (phase != Phase.SPEAKING) return
+        pendingAck = true
         updateNotification("Услышала тебя. Отвечаю…")
-        if (ttsReady) speakWakeAcknowledgement()
+        if (ttsReady) speakAcknowledgement()
         else handler.postDelayed({
-            if (phase == Phase.SPEAKING && pendingWakeSpeech && !ttsReady) {
-                // Do not leave the user waiting forever if this device's TTS engine is slow.
-                beginCommandListening()
+            if (phase == Phase.SPEAKING && pendingAck && !ttsReady) {
+                pendingAck = false
+                phase = Phase.COMMAND
+                updateNotification("Слушаю твою команду")
             }
-        }, 3000L)
+        }, 3500L)
     }
 
-    private fun speakWakeAcknowledgement() {
-        if (phase != Phase.SPEAKING || !pendingWakeSpeech) return
+    private fun speakAcknowledgement() {
+        if (phase != Phase.SPEAKING || !pendingAck) return
         val engine = tts
         if (!ttsReady || engine == null) return
-        pendingWakeSpeech = false
+        pendingAck = false
         val result = try {
-            engine.speak("Да, я слушаю", TextToSpeech.QUEUE_FLUSH, null, "mila_wake_ack")
-        } catch (_: Exception) {
-            TextToSpeech.ERROR
+            engine.speak("Да, я слушаю", android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+                null, "mila_wake_ack")
+        } catch (_: Exception) { android.speech.tts.TextToSpeech.ERROR }
+        if (result == android.speech.tts.TextToSpeech.ERROR) {
+            phase = Phase.COMMAND
+            updateNotification("Слушаю твою команду")
         }
-        if (result == TextToSpeech.ERROR) beginCommandListening()
-    }
-
-    private fun beginCommandListening() {
-        if (phase != Phase.SPEAKING) return
-        pendingWakeSpeech = false
-        phase = Phase.COMMAND
-        commandErrors = 0
-        createRecognizer()
-        updateNotification("Слушаю команду")
-        scheduleRestart(500)
-    }
-
-    private fun returnToWakeMode(message: String) {
-        if (phase == Phase.STOPPED) return
-        try { tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "mila_retry") } catch (_: Exception) { }
-        phase = Phase.WAKE
-        commandErrors = 0
-        createRecognizer()
-        updateNotification("Ожидаю «Привет, Мила»")
-        scheduleRestart(1600)
     }
 
     private fun deliverCommand(command: String) {
-        phase = Phase.STOPPED
-        handler.removeCallbacksAndMessages(null)
-        destroyRecognizer()
-        try { tts?.stop() } catch (_: Exception) { }
+        if (command.isBlank()) return
         getSharedPreferences("mila_preferences", MODE_PRIVATE).edit()
             .putString("pending_voice_command", command)
             .putLong("pending_voice_command_at", System.currentTimeMillis())
             .apply()
-        sendBroadcast(
-            Intent(ACTION_VOICE_COMMAND)
-                .setPackage(packageName)
-                .putExtra("command", command)
-        )
+        sendBroadcast(Intent(ACTION_VOICE_COMMAND).setPackage(packageName).putExtra("command", command))
         val open = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        val pending = PendingIntent.getActivity(
-            this, WAKE_ID, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pending = PendingIntent.getActivity(this, WAKE_ID, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("MILA услышала команду")
@@ -364,58 +404,33 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
             .build()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID, notification)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        running.set(false)
         stopSelf()
     }
 
-    private fun isExactWake(value: String): Boolean {
-        val normalized = value.lowercase(Locale("ru"))
-            .replace('ё', 'е')
-            .replace(Regex("[^а-я\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return normalized == "привет мила" || normalized == "приветмила"
-    }
-
-    private fun updateNotification(message: String) {
-        val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("MILA активна")
-            .setContentText(message)
-            .setOngoing(true)
-            .build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(FOREGROUND_ID, notification)
-    }
-
-    private fun notifyUser(message: String) {
-        val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("MILA")
-            .setContentText(message)
-            .setAutoCancel(true)
-            .build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID, notification)
-    }
-
-    private fun destroyRecognizer() {
-        try { recognizer?.cancel() } catch (_: Exception) { }
-        try { recognizer?.destroy() } catch (_: Exception) { }
-        recognizer = null
-        recognizerReady = false
+    private fun releaseAudioEffects() {
+        try { noiseSuppressor?.release() } catch (_: Exception) { }
+        try { gainControl?.release() } catch (_: Exception) { }
+        try { echoCanceler?.release() } catch (_: Exception) { }
+        noiseSuppressor = null
+        gainControl = null
+        echoCanceler = null
     }
 
     private fun stopAll() {
         phase = Phase.STOPPED
-        handler.removeCallbacksAndMessages(null)
-        restartPending = false
-        destroyRecognizer()
+        running.set(false)
+        try { audioRecord?.stop() } catch (_: Exception) { }
+        releaseAudioEffects()
         try { tts?.stop() } catch (_: Exception) { }
     }
 
     override fun onDestroy() {
         stopAll()
         try { tts?.shutdown() } catch (_: Exception) { }
+        try { model?.close() } catch (_: Exception) { }
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) { }
+        executor.shutdownNow()
         super.onDestroy()
     }
 
