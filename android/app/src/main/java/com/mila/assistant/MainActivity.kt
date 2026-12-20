@@ -132,7 +132,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  DisposableEffect(c){
   val receiver=object:BroadcastReceiver(){
    override fun onReceive(context:Context?,intent:Intent?){
-    if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
+    if(intent?.action=="com.mila.assistant.VOICE_COMMAND"){val cmd=intent.getStringExtra("command").orEmpty();if(cmd.isNotBlank()){stopWakeListener();page=Page.CHAT;voiceSession=true;status="КОМАНДА ПОЛУЧЕНА";voiceInput=cmd}}else if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
      MainActivity.wakeRequested=false
      stopWakeListener()
      page=Page.CHAT
@@ -142,7 +142,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
     }
    }
   }
-  androidx.core.content.ContextCompat.registerReceiver(c,receiver,IntentFilter("com.mila.assistant.WAKE_DETECTED"),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+  androidx.core.content.ContextCompat.registerReceiver(c,receiver,IntentFilter().apply{addAction("com.mila.assistant.WAKE_DETECTED");addAction("com.mila.assistant.VOICE_COMMAND")},androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
   onDispose{try{c.unregisterReceiver(receiver)}catch(_:Exception){}}
  }
  DisposableEffect(recognizer){recognizer?.setRecognitionListener(object:RecognitionListener{
@@ -158,7 +158,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  });onDispose{recognizer?.cancel();recognizer?.destroy()}}
  val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},400)}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
  val wakePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Активация «Привет, Мила» включена",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось включить фоновое прослушивание: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else Toast.makeText(c,"Для активации нужен доступ к микрофону",Toast.LENGTH_LONG).show()}
- LaunchedEffect(Unit){if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";launchListening()}else if(!voiceSession){startWakeListener()}}
+ LaunchedEffect(Unit){val pending=p.getString("pending_voice_command",null);val at=p.getLong("pending_voice_command_at",0L);if(!pending.isNullOrBlank()&&System.currentTimeMillis()-at<60000L){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();page=Page.CHAT;voiceSession=true;voiceInput=pending;status="КОМАНДА ПОЛУЧЕНА"}else if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ"}else if(!voiceSession){startWakeListener()}}
  fun say(s:String){if(voice&&ttsReady){val style=voiceStyle;val pitch=when(style){"mita_soft"->1.12f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.02f;else->1.08f};val rate=when(style){"mita_soft"->0.94f;"cheerful"->1.06f;"serious"->0.96f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}}
 
  fun send(){
