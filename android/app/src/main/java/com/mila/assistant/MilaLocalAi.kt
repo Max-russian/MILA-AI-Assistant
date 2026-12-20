@@ -127,6 +127,7 @@ object MilaLocalAi {
                 EngineConfig(
                     modelPath = file.absolutePath,
                     backend = Backend.CPU(),
+                    maxNumTokens = 2048,
                     cacheDir = context.applicationContext.cacheDir.absolutePath
                 )
             )
