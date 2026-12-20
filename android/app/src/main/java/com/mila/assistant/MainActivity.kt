@@ -8,6 +8,10 @@ import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.net.Uri
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
 import android.speech.RecognizerIntent
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
@@ -105,9 +109,23 @@ private enum class Page { HOME, CHAT, SCREEN, COMMANDS, SETTINGS }
  }
 }
 
+private fun findMilaContact(c:Context,query:String):Pair<String,String>?{
+ val projection=arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,ContactsContract.CommonDataKinds.Phone.NUMBER)
+ c.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,projection,null,null,null)?.use{cur->while(cur.moveToNext()){val name=cur.getString(0)?:continue;val number=cur.getString(1)?:continue;if(name.contains(query,true)||query.contains(name,true))return name to number}}
+ return null
+}
 private fun phoneCommand(c:Context,raw:String):String?{
  val q=raw.lowercase(Locale("ru","RU"))
  if(q.contains("включи управление телефоном")||q.contains("настрой управление")){c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));return "Открыла специальные возможности. Найди MILA и включи службу вручную."}
+ if(q.startsWith("позвони ")||q.startsWith("набери ")||q.startsWith("вызови ")){
+  val who=raw.substringAfter(" ").trim()
+  if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED){
+   if(c is Activity)ActivityCompat.requestPermissions(c,arrayOf(Manifest.permission.READ_CONTACTS),741)
+   return "Разреши MILA доступ к контактам и повтори команду. Без этого я не могу безопасно найти нужного человека."
+  }
+  val found=findMilaContact(c,who)?:return "Не нашла контакт «"+who+"» в телефонной книге."
+  return try{c.startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:"+found.second))); "Открыла номер "+found.first+" в приложении телефона. Проверь имя и нажми кнопку вызова."}catch(_:Exception){"Не удалось открыть приложение телефона."}
+ }
  val service=MilaAccessibilityService.instance
  if(q=="назад"||q.contains("нажми назад"))return if(service?.global("back")==true)"Возвращаюсь назад." else "Чтобы управлять экраном, включи службу MILA в специальных возможностях."
  if(q=="домой"||q.contains("на главный экран"))return if(service?.global("home")==true)"Перехожу на главный экран." else "Сначала включи службу MILA в специальных возможностях."
