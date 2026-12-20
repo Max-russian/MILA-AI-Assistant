@@ -23,6 +23,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.camera.view.PreviewView
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,7 +71,7 @@ class MainActivity : ComponentActivity() {
 private val bg=Color(0xFF090B17); private val panel=Color(0xCC171A2B); private val violet=Color(0xFF9B83FF); private val blue=Color(0xFF72CFFF); private val white=Color(0xFFF5F4FF); private val muted=Color(0xFF9B9DB5); private val line=Color(0xFF34364F)
 private fun pref(c:Context)=c.getSharedPreferences("mila_preferences",Context.MODE_PRIVATE)
 private data class Msg(val text:String,val user:Boolean)
-private enum class Page { HOME, CHAT, SCREEN, COMMANDS, SETTINGS }
+private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
 @Composable private fun ThemeMila(content:@Composable ()->Unit){ MaterialTheme(colorScheme=darkColorScheme(primary=violet,secondary=blue,background=bg,surface=panel,onBackground=white,onSurface=white),content=content) }
 
 @Composable private fun AppMila(){
@@ -104,7 +111,7 @@ private enum class Page { HOME, CHAT, SCREEN, COMMANDS, SETTINGS }
    }
   }
   Row(Modifier.fillMaxWidth().background(Color(0xF20D1020)).border(1.dp,line).padding(vertical=7.dp),horizontalArrangement=Arrangement.SpaceEvenly){
-   Nav("Главная",Icons.Default.Home,page==Page.HOME){page=Page.HOME};Nav("Чат",Icons.Default.Forum,page==Page.CHAT){page=Page.CHAT};Nav("Экран",Icons.Default.CenterFocusStrong,page==Page.SCREEN){page=Page.SCREEN};Nav("Команды",Icons.Default.Bolt,page==Page.COMMANDS){page=Page.COMMANDS};Nav("Профиль",Icons.Default.Tune,page==Page.SETTINGS){page=Page.SETTINGS}
+   Nav("Главная",Icons.Default.Home,page==Page.HOME){page=Page.HOME};Nav("Чат",Icons.Default.Forum,page==Page.CHAT){page=Page.CHAT};Nav("Экран",Icons.Default.CenterFocusStrong,page==Page.SCREEN){page=Page.SCREEN};Nav("Камера",Icons.Default.Videocam,page==Page.CAMERA){page=Page.CAMERA};Nav("Команды",Icons.Default.Bolt,page==Page.COMMANDS){page=Page.COMMANDS};Nav("Профиль",Icons.Default.Tune,page==Page.SETTINGS){page=Page.SETTINGS}
   }
  }
 }
