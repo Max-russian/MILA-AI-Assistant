@@ -52,7 +52,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private fun createRecognizer(){
   stopRecognizer()
   try{
-   recognizer=SpeechRecognizer.createSpeechRecognizer(this)
+   recognizer=if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
    recognizer?.setRecognitionListener(object:RecognitionListener{
     override fun onReadyForSpeech(params:Bundle?){listening=true}
     override fun onBeginningOfSpeech(){speechStartedAt=System.currentTimeMillis();maxSpeechLevel=0f}
@@ -64,10 +64,10 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
      listening=false
      val now=System.currentTimeMillis()
      val speechDuration=now-speechStartedAt
-     val clearSpeech=speechDuration>=500L&&maxSpeechLevel>=3.0f
+     val clearSpeech=speechDuration>=700L&&maxSpeechLevel>=6.0f
      val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
      val scores=results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-     val confidenceOk=scores==null||scores.isEmpty()||scores.any{it>=0.72f}
+     val confidenceOk=scores==null||scores.isEmpty()||scores.any{it>=0.80f}
      if(awaitingCommand){
       val command=words.firstOrNull().orEmpty().trim()
       if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)
@@ -79,7 +79,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
         firstWakePhraseAt=now
        }
        val gap=if(lastWakePhraseAt==0L)Long.MAX_VALUE else now-lastWakePhraseAt
-       if(gap in 650L..8000L || wakePhraseCount==0){
+       if(gap in 1200L..7000L || wakePhraseCount==0){
         wakePhraseCount++
         lastWakePhraseAt=now
         updateWakeProgress()
@@ -130,6 +130,9 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
+   putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,1000)
+   putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,700)
   }
   try{listening=true;recognizer?.startListening(req)}catch(_:Exception){listening=false;scheduleRestart(1200)}
  }
