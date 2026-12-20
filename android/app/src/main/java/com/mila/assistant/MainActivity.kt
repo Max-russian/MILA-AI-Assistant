@@ -138,7 +138,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
      page=Page.CHAT
      voiceSession=true
      status="МИЛА УСЛЫШАЛА ТЕБЯ"
-     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},500)
+     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},1500)
     }
    }
   }
@@ -156,7 +156,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   override fun onPartialResults(partialResults:Bundle?){}
   override fun onEvent(eventType:Int,params:Bundle?){}
  });onDispose{recognizer?.cancel();recognizer?.destroy()}}
- val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;launchListening()}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
+ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},400)}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
  val wakePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Активация «Привет, Мила» включена",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось включить фоновое прослушивание: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else Toast.makeText(c,"Для активации нужен доступ к микрофону",Toast.LENGTH_LONG).show()}
  LaunchedEffect(Unit){if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";launchListening()}else if(!voiceSession){startWakeListener()}}
  fun say(s:String){if(voice&&ttsReady){val style=voiceStyle;val pitch=when(style){"mita_soft"->1.12f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.02f;else->1.08f};val rate=when(style){"mita_soft"->0.94f;"cheerful"->1.06f;"serious"->0.96f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}}
