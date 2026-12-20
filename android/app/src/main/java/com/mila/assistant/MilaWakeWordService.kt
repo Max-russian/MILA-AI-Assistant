@@ -40,6 +40,8 @@ import java.util.zip.ZipInputStream
 class MilaWakeWordService : Service() {
     companion object {
         const val ACTION_STOP = "com.mila.assistant.STOP_WAKE_WORD"
+        const val ACTION_RESUME_COMMAND = "com.mila.assistant.RESUME_COMMAND_LISTENING"
+        const val ACTION_RESUME_WAKE = "com.mila.assistant.RESUME_WAKE_LISTENING"
         private const val CHANNEL = "mila_wake_word"
         private const val FOREGROUND_ID = 7401
         private const val WAKE_ID = 7402
@@ -118,6 +120,16 @@ class MilaWakeWordService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESUME_COMMAND && running.get()) {
+            phase = Phase.COMMAND
+            updateNotification("Слушаю твою команду")
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_RESUME_WAKE && running.get()) {
+            phase = Phase.WAKE
+            updateNotification("Скажи «Привет, Мила»")
+            return START_STICKY
+        }
         if (running.compareAndSet(false, true)) {
             phase = Phase.WAKE
             executor.execute {
@@ -149,6 +161,7 @@ class MilaWakeWordService : Service() {
 
     private fun startForegroundCompat(message: String) {
         val open = Intent(this, MainActivity::class.java).apply {
+            putExtra("mila_wake_dialog", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val pending = PendingIntent.getActivity(this, FOREGROUND_ID, open,
@@ -355,8 +368,8 @@ class MilaWakeWordService : Service() {
                     val completeCommand = commandBuffer.toString().trim()
                     commandBuffer = StringBuilder()
                     if (completeCommand.isNotBlank()) {
+                        phase = Phase.SPEAKING
                         handler.post { deliverCommand(completeCommand) }
-                        phase = Phase.STOPPED
                     }
                 }
             }
@@ -423,13 +436,12 @@ class MilaWakeWordService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("MILA услышала команду")
             .setContentText(command.take(90))
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID, notification)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        running.set(false)
-        stopSelf()
+        updateNotification("Команда получена. Готовлю голосовой ответ")
     }
 
     private fun releaseAudioEffects() {
