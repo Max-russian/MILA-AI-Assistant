@@ -291,6 +291,7 @@ private fun searchMilaWeb(query:String):String{
  }catch(_:Exception){""}
 }
 private fun offline(q:String):String{val s=q.lowercase(Locale("ru","RU"));return when{ s.contains("привет")||s.contains("здравств")->"Привет 🙂 Я здесь. Чтобы общаться без интернета, скачай локальную нейросеть в разделе «Профиль».";s.contains("время")->"Сейчас "+java.text.SimpleDateFormat("HH:mm",Locale.getDefault()).format(java.util.Date())+".";s.contains("умеешь")||s.contains("помощь")->"Я могу открывать приложения, запускать таймер и будильник, создавать события календаря и сохранять заметки. Для свободного офлайн-диалога скачай локальную нейросеть в разделе «Профиль».";s.contains("спасибо")->"Пожалуйста 🙂";s.contains("как дела")->"Всё хорошо, я на связи. А у тебя как?";else->"Пока нет доступной нейросети. Открой «Профиль» и скачай локальную модель Qwen3."}}
+@Composable
 private fun Orb(size:Int){
  Image(painter=painterResource(R.drawable.mila_logo),contentDescription="Логотип MILA",modifier=Modifier.size(size.dp))
 }
