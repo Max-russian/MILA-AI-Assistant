@@ -127,7 +127,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  val recognizer=remember(preferOnDevice){if(!SpeechRecognizer.isRecognitionAvailable(c))null else runCatching { if(preferOnDevice && android.os.Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(c) else SpeechRecognizer.createSpeechRecognizer(c) }.getOrNull()}
  launchListening = {
   if(voiceSession && p.getBoolean("wake_word_enabled",false)){
-   try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_RESUME_COMMAND));status="СЛУШАЮ ТЕБЯ"}
+   try{c.sendBroadcast(Intent(MilaWakeWordService.ACTION_RESUME_COMMAND).setPackage(c.packageName));status="СЛУШАЮ ТЕБЯ"}
    catch(_:Exception){status="НЕ УДАЛОСЬ ВОЗОБНОВИТЬ ФОНОВОЕ СЛУШАНИЕ"}
   }else if(voiceSession && !recognitionActive){
    val r=recognizer
