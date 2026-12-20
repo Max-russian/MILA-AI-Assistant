@@ -1,0 +1,188 @@
+package com.mila.assistant
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+data class MilaTurn(val text: String, val isUser: Boolean)
+
+object MilaLocalAi {
+    private const val MODEL_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
+    private const val MODEL_URL =
+        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/$MODEL_NAME"
+    private const val MIN_MODEL_BYTES = 250L * 1024L * 1024L
+    private const val MAX_MODEL_BYTES = 500L * 1024L * 1024L
+
+    private val dispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "MILA-Local-AI")
+    }.asCoroutineDispatcher()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile private var engine: Engine? = null
+    @Volatile private var conversation: Conversation? = null
+
+    private fun modelFile(context: Context) =
+        File(File(context.applicationContext.filesDir, "mila-ai"), MODEL_NAME)
+
+    fun isModelDownloaded(context: Context): Boolean {
+        val file = modelFile(context)
+        return file.isFile && file.length() in MIN_MODEL_BYTES..MAX_MODEL_BYTES
+    }
+
+    fun isLoaded(): Boolean = conversation != null
+
+    suspend fun download(context: Context, onProgress: (Int) -> Unit) =
+        withContext(dispatcher) {
+            val destination = modelFile(context)
+            if (destination.isFile && destination.length() in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
+                mainHandler.post { onProgress(100) }
+                return@withContext
+            }
+
+            destination.parentFile?.mkdirs()
+            val partial = File(destination.parentFile, "$MODEL_NAME.part")
+            partial.delete()
+
+            val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "MILA-Android/0.7")
+            }
+
+            try {
+                val response = connection.responseCode
+                if (response !in 200..299) error("Сервер модели ответил HTTP $response")
+                val expectedLength = connection.contentLengthLong
+                if (expectedLength > 0L && expectedLength !in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
+                    error("Неожиданный размер модели: $expectedLength байт")
+                }
+
+                var downloaded = 0L
+                connection.inputStream.use { input ->
+                    partial.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            downloaded += count
+                            if (expectedLength > 0L) {
+                                val percent = ((downloaded * 100L) / expectedLength)
+                                    .toInt().coerceIn(0, 100)
+                                mainHandler.post { onProgress(percent) }
+                            }
+                        }
+                    }
+                }
+
+                if (downloaded !in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
+                    error("Файл модели скачался не полностью: $downloaded байт")
+                }
+                if (expectedLength > 0L && downloaded != expectedLength) {
+                    error("Размер файла не совпал: получено $downloaded из $expectedLength байт")
+                }
+                if (destination.exists()) destination.delete()
+                if (!partial.renameTo(destination)) {
+                    partial.copyTo(destination, overwrite = true)
+                    partial.delete()
+                }
+                mainHandler.post { onProgress(100) }
+            } catch (error: Exception) {
+                partial.delete()
+                throw error
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+    suspend fun initialize(context: Context, history: List<MilaTurn>) =
+        withContext(dispatcher) {
+            if (conversation != null) return@withContext
+
+            val file = modelFile(context)
+            check(file.isFile && file.length() in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
+                "Сначала скачай локальную модель MILA."
+            }
+
+            val candidate = Engine(
+                EngineConfig(
+                    modelPath = file.absolutePath,
+                    backend = Backend.CPU(),
+                    cacheDir = context.applicationContext.cacheDir.absolutePath
+                )
+            )
+
+            candidate.initialize()
+            engine = candidate
+
+            try {
+                val initial = history.takeLast(8).mapNotNull { turn ->
+                    val text = turn.text.trim().take(900)
+                    if (text.isBlank()) null
+                    else if (turn.isUser) Message.user(text) else Message.model(text)
+                }
+                conversation = candidate.createConversation(
+                    ConversationConfig(
+                        systemInstruction = Contents.of(
+                            """
+                            Ты — MILA, личный ИИ-ассистент пользователя. Общайся на русском языке.
+                            Говори естественно, тепло и по делу, без канцелярита и шаблонных вступлений.
+                            Помни контекст текущего разговора, задавай один короткий уточняющий вопрос,
+                            только если без него нельзя ответить. Не выдумывай факты и не утверждай,
+                            что выполнила действие на телефоне, если приложение его не подтвердило.
+                            Для опасных или необратимых действий проси подтверждение.
+                            Если не знаешь ответ — честно скажи об этом.
+                            """.trimIndent()
+                        ),
+                        initialMessages = initial,
+                        samplerConfig = SamplerConfig(
+                            topK = 40,
+                            topP = 0.9,
+                            temperature = 0.7
+                        ),
+                        thinkingConfig = ThinkingConfig(
+                            enableThinking = false,
+                            thinkingTokenBudget = 0
+                        ),
+                        maxOutputToken = 512
+                    )
+                )
+            } catch (error: Exception) {
+                candidate.close()
+                engine = null
+                throw error
+            }
+        }
+
+    suspend fun reply(prompt: String): String = withContext(dispatcher) {
+        val activeConversation = checkNotNull(conversation) {
+            "Локальная нейросеть ещё не загружена."
+        }
+        val answer = StringBuilder()
+        activeConversation.sendMessageAsync(prompt).collect { chunk ->
+            answer.append(chunk.toString())
+        }
+        answer.toString().trim().ifBlank {
+            "Я не смогла сформировать ответ. Попробуй спросить иначе."
+        }
+    }
+}
