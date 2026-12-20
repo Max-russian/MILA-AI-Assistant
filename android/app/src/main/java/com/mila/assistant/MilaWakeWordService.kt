@@ -25,6 +25,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private var awaitingCommand=false
  private var restarting=false
  private var wakePhraseCount=0
+ private var firstWakePhraseAt=0L
  private var lastWakePhraseAt=0L
  private var speechStartedAt=0L
  private var maxSpeechLevel=0f
@@ -40,6 +41,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   if(Build.VERSION.SDK_INT>=29) startForeground(FOREGROUND_ID,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(FOREGROUND_ID,notification)
   try{wakeLock=(getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MILA:WakeWord").apply{setReferenceCounted(false);acquire()}}catch(_:Exception){}
   tts=TextToSpeech(this,this)
+  updateWakeProgress()
  }
  override fun onInit(status:Int){if(status==TextToSpeech.SUCCESS)try{tts?.language=Locale("ru","RU")}catch(_:Exception){}}
  override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -58,11 +60,63 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onBufferReceived(buffer:ByteArray?){}
     override fun onEndOfSpeech(){listening=false}
     override fun onError(error:Int){listening=false;scheduleRestart(if(error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)1500 else 900)}
-    override fun onResults(results:Bundle?){listening=false;val speechDuration=System.currentTimeMillis()-speechStartedAt;val clearSpeech=speechDuration>=500L&&maxSpeechLevel>=2.5f;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(awaitingCommand){val command=words.firstOrNull().orEmpty().trim();if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)}else{val phrase=clearSpeech&&words.any{isExactWake(it)};if(phrase){val now=System.currentTimeMillis();if(now-lastWakePhraseAt>15000L)wakePhraseCount=0;lastWakePhraseAt=now;wakePhraseCount++;if(wakePhraseCount>=3)wakeUp()else scheduleRestart(350)}else{wakePhraseCount=0;lastWakePhraseAt=0L;scheduleRestart(400)}}}
+    override fun onResults(results:Bundle?){
+     listening=false
+     val now=System.currentTimeMillis()
+     val speechDuration=now-speechStartedAt
+     val clearSpeech=speechDuration>=500L&&maxSpeechLevel>=3.0f
+     val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+     val scores=results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+     val confidenceOk=scores.isNullOrEmpty()||scores.any{it>=0.72f}
+     if(awaitingCommand){
+      val command=words.firstOrNull().orEmpty().trim()
+      if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)
+     }else{
+      val phrase=clearSpeech&&confidenceOk&&words.any{isExactWake(it)}
+      if(phrase){
+       if(wakePhraseCount==0||now-firstWakePhraseAt>18000L){
+        wakePhraseCount=0
+        firstWakePhraseAt=now
+       }
+       val gap=if(lastWakePhraseAt==0L)Long.MAX_VALUE else now-lastWakePhraseAt
+       if(gap in 650L..8000L || wakePhraseCount==0){
+        wakePhraseCount++
+        lastWakePhraseAt=now
+        updateWakeProgress()
+        if(wakePhraseCount>=3)wakeUp() else scheduleRestart(450)
+       }else{
+        wakePhraseCount=1
+        firstWakePhraseAt=now
+        lastWakePhraseAt=now
+        updateWakeProgress()
+        scheduleRestart(450)
+       }
+      }else{
+       resetWakeVerification()
+       scheduleRestart(500)
+      }
+     }
+    }
     override fun onPartialResults(results:Bundle?){/* Partial transcripts never activate MILA. */}
     override fun onEvent(eventType:Int,params:Bundle?){}
    })
   }catch(_:Exception){recognizer=null;scheduleRestart(2000)}
+ }
+ private fun resetWakeVerification(){
+  wakePhraseCount=0
+  firstWakePhraseAt=0L
+  lastWakePhraseAt=0L
+  updateWakeProgress()
+ }
+ private fun updateWakeProgress(){
+  val text=if(wakePhraseCount==0) "Скажи «Привет, Мила» три раза подряд" else "Проверка активации: $wakePhraseCount из 3"
+  val n=Notification.Builder(this,CHANNEL)
+   .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+   .setContentTitle("MILA ожидает голосовую проверку")
+   .setContentText(text)
+   .setOngoing(true)
+   .build()
+  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(FOREGROUND_ID,n)
  }
  private fun isExactWake(value:String):Boolean{
   val v=value.lowercase(Locale("ru")).replace('ё','е').replace(Regex("[^а-я\\s]")," ").replace(Regex("\\s+")," ").trim()
@@ -86,7 +140,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  }
  private fun wakeUp(){
   if(triggered||awaitingCommand)return
-  wakePhraseCount=0;lastWakePhraseAt=0L
+  resetWakeVerification()
   triggered=true
   stopRecognizer()
   try{
