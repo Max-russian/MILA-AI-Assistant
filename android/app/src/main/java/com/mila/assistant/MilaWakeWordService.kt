@@ -21,6 +21,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private var tts:TextToSpeech?=null
  private var listening=false
  private var triggered=false
+ private var awaitingCommand=false
  private var restarting=false
  private var wakeLock:PowerManager.WakeLock?=null
 
@@ -52,7 +53,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onBufferReceived(buffer:ByteArray?){}
     override fun onEndOfSpeech(){listening=false}
     override fun onError(error:Int){listening=false;scheduleRestart(if(error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)1500 else 900)}
-    override fun onResults(results:Bundle?){listening=false;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(words.any{isWake(it)})wakeUp() else scheduleRestart(400)}
+    override fun onResults(results:Bundle?){listening=false;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(awaitingCommand){val command=words.firstOrNull().orEmpty();if(command.isNotBlank())deliverCommand(command)else scheduleRestart(350)}else if(awaitingCommand){val command=words.firstOrNull().orEmpty();if(command.isNotBlank())deliverCommand(command)}else if(words.any{isWake(it)})wakeUp() else scheduleRestart(400)}
     override fun onPartialResults(results:Bundle?){val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(words.any{isWake(it)})wakeUp()}
     override fun onEvent(eventType:Int,params:Bundle?){}
    })
@@ -80,7 +81,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  }
  private fun wakeUp(){
   if(triggered)return
-  triggered=true;stopRecognizer()
+  triggered=true;awaitingCommand=true;stopRecognizer()
   MainActivity.wakeRequested=true
   sendBroadcast(Intent("com.mila.assistant.WAKE_DETECTED").setPackage(packageName))
   val launch=Intent(this,MainActivity::class.java).apply{action="com.mila.assistant.WAKE_DIALOG";putExtra("mila_wake_dialog",true);addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)}
@@ -88,8 +89,20 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Мила услышала тебя").setContentText("Нажми, чтобы открыть голосовой диалог").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build()
   (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID,n)
   try{tts?.speak("Да, я слушаю",TextToSpeech.QUEUE_FLUSH,null,"mila_wake")}catch(_:Exception){}
+  handler.postDelayed({if(awaitingCommand&&!isDestroyed){triggered=false;createRecognizer();startListening()}},900)
+ }
+ private fun deliverCommand(command:String){
+  awaitingCommand=false
+  triggered=true
+  stopRecognizer()
+  getSharedPreferences("mila_preferences",MODE_PRIVATE).edit().putString("pending_voice_command",command).putLong("pending_voice_command_at",System.currentTimeMillis()).apply()
+  sendBroadcast(Intent("com.mila.assistant.VOICE_COMMAND").setPackage(packageName).putExtra("command",command))
+  val open=Intent(this,MainActivity::class.java).apply{putExtra("mila_wake_dialog",true);addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)}
+  val pending=PendingIntent.getActivity(this,WAKE_ID,open,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("MILA услышала команду").setContentText(command).setContentIntent(pending).setAutoCancel(true).build()
+  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID,n)
   stopForeground(STOP_FOREGROUND_REMOVE)
-  handler.postDelayed({stopSelf()},2200)
+  stopSelf()
  }
  private fun notify(message:String){
   val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("MILA").setContentText(message).setAutoCancel(true).build()
