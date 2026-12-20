@@ -199,7 +199,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   });onDispose{recognitionActive=false;recognizer?.cancel();recognizer?.destroy()}}
 val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();recognitionActive=false;voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},650)}else{voiceSession=false;status="НЕТ ДОСТУПА К МИКРОФОНУ";Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_LONG).show()}}
  val wakePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Активация «Привет, Мила» включена",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось включить фоновое прослушивание: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else Toast.makeText(c,"Для активации нужен доступ к микрофону",Toast.LENGTH_LONG).show()}
- LaunchedEffect(Unit){val pending=p.getString("pending_voice_command",null);val at=p.getLong("pending_voice_command_at",0L);if(!pending.isNullOrBlank()&&System.currentTimeMillis()-at<60000L){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();page=Page.CHAT;voiceSession=true;voiceInput=pending;status="КОМАНДА ПОЛУЧЕНА"}else if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}}});say("Да, я слушаю")}else if(!voiceSession){startWakeListener()}}
+ LaunchedEffect(Unit){if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}}});say("Да, я слушаю")}else if(!voiceSession){startWakeListener()}}
  say = { s ->
    if(!voice&&!voiceSession){if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},250)}
    else if(!ttsReady){pendingSpeech=s;status="ГОТОВЛЮ ГОЛОСОВОЙ ОТВЕТ"}
@@ -239,7 +239,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
   val reply=if(action!=null)action else {
    val localReply=if(localModelReady)runCatching{
     if(!localAiReady){MilaLocalAi.initialize(c,msgs.dropLast(1).takeLast(20).map{MilaTurn(it.text,it.user)});localAiReady=true}
-    val webContext=withContext(Dispatchers.IO){searchMilaWeb(q)}
+    val needsFreshInfo=Regex("(?i)(сегодня|сейчас|последн|новост|курс|погод|цена|стоимост|актуальн|завтра|на этой неделе|на этой недел|202[5-9])").containsMatchIn(q);val webContext=if(needsFreshInfo)withContext(Dispatchers.IO){searchMilaWeb(q)}else ""
     val prompt=if(webContext.isBlank())q else "Вопрос: $q\n\nРезультаты веб-поиска:\n$webContext\n\nИспользуй результаты как контекст, не выдумывай факты и ответь по-русски."
     if(voiceSession&&ttsReady){
      val streamedCount=java.util.concurrent.atomic.AtomicInteger(0)
@@ -269,6 +269,31 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
   msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА"
   if(streamedVoiceReply)status="ОТВЕЧАЮ ГОЛОСОМ" else say(reply)
  }
+ }
+ // Process commands delivered while MILA was in the background. The voiceInput effect
+ // waits for busy=false, preventing a recognized command from being dropped mid-response.
+ LaunchedEffect(Unit){
+  val pending=p.getString("pending_voice_command",null)
+  val at=p.getLong("pending_voice_command_at",0L)
+  if(!pending.isNullOrBlank()&&System.currentTimeMillis()-at<120000L){
+   p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply()
+   page=Page.CHAT;voiceSession=true;status="КОМАНДА ПОЛУЧЕНА";voiceInput=pending
+  }
+ }
+ val commandLifecycleOwner=LocalLifecycleOwner.current
+ DisposableEffect(commandLifecycleOwner){
+  val observer=androidx.lifecycle.LifecycleEventObserver{_,event->
+   if(event==androidx.lifecycle.Lifecycle.Event.ON_RESUME){
+    val pending=p.getString("pending_voice_command",null)
+    val at=p.getLong("pending_voice_command_at",0L)
+    if(!pending.isNullOrBlank()&&System.currentTimeMillis()-at<120000L){
+     p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply()
+     page=Page.CHAT;voiceSession=true;status="КОМАНДА ПОЛУЧЕНА";voiceInput=pending
+    }
+   }
+  }
+  commandLifecycleOwner.lifecycle.addObserver(observer)
+  onDispose{commandLifecycleOwner.lifecycle.removeObserver(observer)}
  }
  fun loadLocalAi(){
   if(!localModelReady||localAiReady||localAiBusy)return
@@ -303,7 +328,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
   }
  }
 
- LaunchedEffect(voiceInput){if(voiceInput.isNotBlank()){val spoken=voiceInput;voiceInput="";if(page==Page.CAMERA){val answer="Локальная Qwen3 сейчас работает с текстом. В MILA пока нет установленной офлайн-модели зрения, поэтому я не могу честно описать кадр камеры.";msgs.add(Msg(spoken,true));msgs.add(Msg(answer,false));if(voiceSession){say(answer);launchListening()}}else{draft=spoken;send(spoken)}}}
+ LaunchedEffect(voiceInput,busy){if(voiceInput.isNotBlank()&&!busy){val spoken=voiceInput;voiceInput="";if(page==Page.CAMERA){val answer="Локальная Qwen3 сейчас работает с текстом. В MILA пока нет установленной офлайн-модели зрения, поэтому я не могу честно описать кадр камеры.";msgs.add(Msg(spoken,true));msgs.add(Msg(answer,false));if(voiceSession){say(answer);launchListening()}}else{send(spoken)}}}
  Column(Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding()){
    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp, vertical=14.dp),verticalAlignment=Alignment.CenterVertically){Orb(38);Spacer(Modifier.width(11.dp));Column(Modifier.weight(1f)){Text("mila",color=white,fontSize=22.sp,fontWeight=FontWeight.Bold,letterSpacing=(-0.6).sp);Text(if(status=="ГОТОВА")"PERSONAL AI  ·  READY" else status,color=muted,fontSize=9.sp,letterSpacing=1.1.sp)};Box(Modifier.size(36.dp).clip(CircleShape).background(panel),contentAlignment=Alignment.Center){Icon(Icons.Default.MoreHoriz,null,tint=muted)}}; Box(Modifier.weight(1f).fillMaxWidth()){
    when(page){
