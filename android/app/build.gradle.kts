@@ -12,8 +12,8 @@ android {
         applicationId = "com.mila.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.9.8"
+        versionCode = 17
+        versionName = "0.9.9"
     }
 
     buildFeatures {
@@ -35,6 +35,7 @@ kotlin {
 
 dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.0")
+    implementation("com.alphacephei:vosk-android:0.3.75")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
