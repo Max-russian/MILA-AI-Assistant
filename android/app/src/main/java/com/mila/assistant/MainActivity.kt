@@ -69,8 +69,9 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
  companion object { @Volatile var wakeRequested=false }
- override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); window.statusBarColor=android.graphics.Color.rgb(8,9,13); window.navigationBarColor=android.graphics.Color.rgb(8,9,13); if(intent?.getBooleanExtra("mila_wake_dialog",false)==true) wakeRequested=true; setContent { ThemeMila { AppMila() } } }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.getBooleanExtra("mila_wake_dialog",false)){ wakeRequested=true; recreate() } }
+ private fun configureWakeWindow(show:Boolean){if(android.os.Build.VERSION.SDK_INT>=27){setShowWhenLocked(show);setTurnScreenOn(show)};if(show)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)}
+ override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); window.statusBarColor=android.graphics.Color.rgb(8,9,13); window.navigationBarColor=android.graphics.Color.rgb(8,9,13); val wake=intent?.getBooleanExtra("mila_wake_dialog",false)==true;configureWakeWindow(wake);if(wake)wakeRequested=true;setContent { ThemeMila { AppMila() } } }
+ override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); val wake=intent.getBooleanExtra("mila_wake_dialog",false);configureWakeWindow(wake);if(wake){wakeRequested=true;recreate()} }
 }
 private val bg=Color(0xFF08090D); private val panel=Color(0xFF14161D); private val violet=Color(0xFFB69CFF); private val blue=Color(0xFFB7A2FF); private val white=Color(0xFFF5F3FA); private val muted=Color(0xFF92909D); private val line=Color(0xFF292833)
 private fun pref(c:Context)=c.getSharedPreferences("mila_preferences",Context.MODE_PRIVATE)
