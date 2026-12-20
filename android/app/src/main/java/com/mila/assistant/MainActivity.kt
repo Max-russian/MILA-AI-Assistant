@@ -125,7 +125,10 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  var recognitionActive by remember { mutableStateOf(false) }
  val recognizer=remember(preferOnDevice){if(!SpeechRecognizer.isRecognitionAvailable(c))null else runCatching { if(preferOnDevice && android.os.Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(c) else SpeechRecognizer.createSpeechRecognizer(c) }.getOrNull()}
  launchListening = {
-  if(voiceSession && !recognitionActive){
+  if(voiceSession && p.getBoolean("wake_word_enabled",false)){
+   try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_RESUME_COMMAND));status="СЛУШАЮ ТЕБЯ"}
+   catch(_:Exception){status="НЕ УДАЛОСЬ ВОЗОБНОВИТЬ ФОНОВОЕ СЛУШАНИЕ"}
+  }else if(voiceSession && !recognitionActive){
    val r=recognizer
    if(r==null){status="РАСПОЗНАВАНИЕ НЕДОСТУПНО";Toast.makeText(c,"Не найдена служба распознавания речи. Проверь приложение Google и разрешение микрофона.",Toast.LENGTH_LONG).show()}
    else{
@@ -151,13 +154,13 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  fun startWakeListener(){
   if(!p.getBoolean("wake_word_enabled",false))return
   if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return
-  try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java))}
+  try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_RESUME_WAKE))}
   catch(e:Exception){status="ФОНОВОЕ ПРОБУЖДЕНИЕ НЕ ЗАПУЩЕНО"}
  }
  DisposableEffect(c){
   val receiver=object:BroadcastReceiver(){
    override fun onReceive(context:Context?,intent:Intent?){
-    if(intent?.action=="com.mila.assistant.VOICE_COMMAND"){val cmd=intent.getStringExtra("command").orEmpty();if(cmd.isNotBlank()){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();stopWakeListener();page=Page.CHAT;voiceSession=true;status="КОМАНДА РАСПОЗНАНА";voiceInput=cmd}}else if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
+    if(intent?.action=="com.mila.assistant.VOICE_COMMAND"){val cmd=intent.getStringExtra("command").orEmpty();if(cmd.isNotBlank()){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();page=Page.CHAT;voiceSession=true;status="КОМАНДА РАСПОЗНАНА";voiceInput=cmd}}else if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
      MainActivity.wakeRequested=false
      page=Page.CHAT
      voiceSession=true
