@@ -157,7 +157,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  DisposableEffect(c){
   val receiver=object:BroadcastReceiver(){
    override fun onReceive(context:Context?,intent:Intent?){
-    if(intent?.action=="com.mila.assistant.VOICE_COMMAND"){val cmd=intent.getStringExtra("command").orEmpty();if(cmd.isNotBlank()){stopWakeListener();page=Page.CHAT;voiceSession=true;status="КОМАНДА ПОЛУЧЕНА";voiceInput=cmd}}else if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
+    if(intent?.action=="com.mila.assistant.VOICE_COMMAND"){val cmd=intent.getStringExtra("command").orEmpty();if(cmd.isNotBlank()){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();stopWakeListener();page=Page.CHAT;voiceSession=true;status="КОМАНДА РАСПОЗНАНА";voiceInput=cmd}}else if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
      MainActivity.wakeRequested=false
      page=Page.CHAT
      voiceSession=true
