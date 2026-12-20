@@ -21,6 +21,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private var tts:TextToSpeech?=null
  private var listening=false
  private var triggered=false
+ private var awaitingCommand=false
  private var restarting=false
  private var wakeLock:PowerManager.WakeLock?=null
 
@@ -52,8 +53,8 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
     override fun onBufferReceived(buffer:ByteArray?){}
     override fun onEndOfSpeech(){listening=false}
     override fun onError(error:Int){listening=false;scheduleRestart(if(error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)1500 else 900)}
-    override fun onResults(results:Bundle?){listening=false;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(words.any{isWake(it)})wakeUp() else scheduleRestart(400)}
-    override fun onPartialResults(results:Bundle?){val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(words.any{isWake(it)})wakeUp()}
+    override fun onResults(results:Bundle?){listening=false;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(awaitingCommand){val command=words.firstOrNull().orEmpty().trim();if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)}else if(words.any{isWake(it)})wakeUp() else scheduleRestart(400)}
+    override fun onPartialResults(results:Bundle?){if(awaitingCommand)return;val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty();if(words.any{isWake(it)})wakeUp()}
     override fun onEvent(eventType:Int,params:Bundle?){}
    })
   }catch(_:Exception){recognizer=null;scheduleRestart(2000)}
@@ -63,7 +64,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   return v.contains("привет мила")||v.contains("приветмила")
  }
  private fun startListening(){
-  if(triggered||listening||recognizer==null)return
+  if((triggered&&!awaitingCommand)||listening||recognizer==null)return
   val req=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
@@ -74,22 +75,45 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   try{listening=true;recognizer?.startListening(req)}catch(_:Exception){listening=false;scheduleRestart(1200)}
  }
  private fun scheduleRestart(delay:Long){
-  if(triggered||restarting)return
+  if((triggered&&!awaitingCommand)||restarting)return
   restarting=true
   handler.postDelayed({restarting=false;if(!triggered){createRecognizer();startListening()}},delay)
  }
  private fun wakeUp(){
-  if(triggered)return
-  triggered=true;stopRecognizer()
-  MainActivity.wakeRequested=true
-  sendBroadcast(Intent("com.mila.assistant.WAKE_DETECTED").setPackage(packageName))
-  val launch=Intent(this,MainActivity::class.java).apply{action="com.mila.assistant.WAKE_DIALOG";putExtra("mila_wake_dialog",true);addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)}
-  val pending=PendingIntent.getActivity(this,WAKE_ID,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-  val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Мила услышала тебя").setContentText("Нажми, чтобы открыть голосовой диалог").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build()
-  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID,n)
-  // The foreground Activity speaks the acknowledgement, then takes microphone ownership.
-  // Keeping a second SpeechRecognizer alive here would compete for the microphone.
+  if(triggered||awaitingCommand)return
+  triggered=true
+  stopRecognizer()
+  try{
+   tts?.setOnUtteranceProgressListener(object:TextToSpeech.UtteranceProgressListener(){
+    override fun onStart(id:String?){}
+    override fun onError(id:String?){handler.post{beginCommandListening()}}
+    override fun onDone(id:String?){handler.post{beginCommandListening()}}
+   })
+   if(tts!=null&&tts?.speak("Да, я слушаю",TextToSpeech.QUEUE_FLUSH,null,"mila_wake")!=TextToSpeech.SUCCESS)beginCommandListening()
+   else if(tts==null)beginCommandListening()
+  }catch(_:Exception){beginCommandListening()}
  }
+ private fun beginCommandListening(){
+  if(!triggered)return
+  awaitingCommand=true
+  triggered=false
+  createRecognizer()
+  handler.postDelayed({if(awaitingCommand&&!listening)startListening()},250)
+ }
+ private fun deliverCommand(command:String){
+  awaitingCommand=false
+  triggered=true
+  stopRecognizer()
+  getSharedPreferences("mila_preferences",MODE_PRIVATE).edit().putString("pending_voice_command",command).putLong("pending_voice_command_at",System.currentTimeMillis()).apply()
+  sendBroadcast(Intent("com.mila.assistant.VOICE_COMMAND").setPackage(packageName).putExtra("command",command))
+  val open=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+  val pending=PendingIntent.getActivity(this,WAKE_ID,open,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("MILA услышала команду").setContentText(command.take(90)).setContentIntent(pending).setAutoCancel(true).build()
+  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID,n)
+  stopForeground(STOP_FOREGROUND_REMOVE)
+  stopSelf()
+ }
+ private fun rearmWakeWord(delay:Long){awaitingCommand=false;triggered=false;scheduleRestart(delay)}
  private fun notify(message:String){
   val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("MILA").setContentText(message).setAutoCancel(true).build()
   (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID,n)
