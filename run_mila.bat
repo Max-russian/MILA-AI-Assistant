@@ -27,7 +27,7 @@ if not defined PYTHON_CMD (
 if not defined PYTHON_CMD (
     echo ERROR: Python 3 was not found on this computer.
     echo.
-    echo Install Python 3.11 or 3.12 (64-bit) from:
+    echo Install the 64-bit version of Python 3.11 or 3.12 from:
     echo https://www.python.org/downloads/windows/
     echo IMPORTANT: enable "Add python.exe to PATH" in the installer.
     echo Then close this window and run run_mila.bat again.
