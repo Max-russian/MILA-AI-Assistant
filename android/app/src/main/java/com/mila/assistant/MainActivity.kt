@@ -68,7 +68,7 @@ import java.net.URL
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
- companion object { @Volatile var wakeRequested=false }
+ companion object { @Volatile var wakeRequested=false; @Volatile var voiceReceiverRegistered=false }
  private fun configureWakeWindow(show:Boolean){if(android.os.Build.VERSION.SDK_INT>=27){setShowWhenLocked(show);setTurnScreenOn(show)};if(show)window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON) else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)}
  override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); window.statusBarColor=android.graphics.Color.rgb(8,9,13); window.navigationBarColor=android.graphics.Color.rgb(8,9,13); val wake=intent?.getBooleanExtra("mila_wake_dialog",false)==true;configureWakeWindow(wake);setContent { ThemeMila { AppMila() } } }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); val wake=intent.getBooleanExtra("mila_wake_dialog",false);configureWakeWindow(wake);if(wake){recreate()} }
@@ -172,7 +172,8 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
    }
   }
   androidx.core.content.ContextCompat.registerReceiver(c,receiver,IntentFilter().apply{addAction("com.mila.assistant.WAKE_DETECTED");addAction("com.mila.assistant.VOICE_COMMAND")},androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
-  onDispose{try{c.unregisterReceiver(receiver)}catch(_:Exception){}}
+  MainActivity.voiceReceiverRegistered=true
+  onDispose{MainActivity.voiceReceiverRegistered=false;try{c.unregisterReceiver(receiver)}catch(_:Exception){}}
  }
  DisposableEffect(recognizer){recognizer?.setRecognitionListener(object:RecognitionListener{
    override fun onReadyForSpeech(params:Bundle?){if(voiceSession)status="СЛУШАЮ"}
