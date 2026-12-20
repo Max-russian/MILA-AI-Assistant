@@ -118,7 +118,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  }
  var cameraFrame by remember{mutableStateOf<Bitmap?>(null)}; var ttsReady by remember{mutableStateOf(false)}; var pendingSpeech by remember{mutableStateOf<String?>(null)}; val tts=remember{TextToSpeech(c){initStatus->ttsReady=initStatus==TextToSpeech.SUCCESS;if(initStatus!=TextToSpeech.SUCCESS)status="ОЗВУЧИВАНИЕ НЕДОСТУПНО"}}
  DisposableEffect(tts){onDispose{tts.stop();tts.shutdown()}}
- LaunchedEffect(ttsReady){if(ttsReady){val languageResult=runCatching{tts.setLanguage(Locale("ru","RU"))}.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED);if(languageResult==TextToSpeech.LANG_MISSING_DATA || languageResult==TextToSpeech.LANG_NOT_SUPPORTED){status="НУЖЕН РУССКИЙ ГОЛОС TTS";Toast.makeText(c,"В настройках синтеза речи Android установи русский голос.",Toast.LENGTH_LONG).show()}}}
+ LaunchedEffect(ttsReady){if(ttsReady){val languageResult=runCatching{tts.setLanguage(Locale("ru"))}.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED);if(languageResult==TextToSpeech.LANG_MISSING_DATA || languageResult==TextToSpeech.LANG_NOT_SUPPORTED){status="РУССКИЙ ГОЛОС НЕ УСТАНОВЛЕН";Toast.makeText(c,"Установи русский голос в настройках синтеза речи Android. Пока попробую системный голос.",Toast.LENGTH_LONG).show();runCatching{tts.setLanguage(Locale.getDefault())}}}}
   LaunchedEffect(ttsReady,pendingSpeech,voice){if(ttsReady&&voice&&!pendingSpeech.isNullOrBlank()){val queued=pendingSpeech!!;pendingSpeech=null;say(queued)}}
  LaunchedEffect(msgs.size){val a=JSONArray();msgs.takeLast(100).forEach{a.put(JSONObject().put("text",it.text).put("user",it.user))};p.edit().putString("chat_history",a.toString()).apply()}
  var preferOnDevice by remember { mutableStateOf(android.os.Build.VERSION.SDK_INT >= 31 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(c) }.getOrDefault(false)) }
@@ -196,7 +196,25 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
 val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();recognitionActive=false;voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},650)}else{voiceSession=false;status="НЕТ ДОСТУПА К МИКРОФОНУ";Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_LONG).show()}}
  val wakePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Активация «Привет, Мила» включена",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось включить фоновое прослушивание: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else Toast.makeText(c,"Для активации нужен доступ к микрофону",Toast.LENGTH_LONG).show()}
  LaunchedEffect(Unit){val pending=p.getString("pending_voice_command",null);val at=p.getLong("pending_voice_command_at",0L);if(!pending.isNullOrBlank()&&System.currentTimeMillis()-at<60000L){p.edit().remove("pending_voice_command").remove("pending_voice_command_at").apply();page=Page.CHAT;voiceSession=true;voiceInput=pending;status="КОМАНДА ПОЛУЧЕНА"}else if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{stopWakeListener();if(voiceSession)launchListening()}}});say("Да, я слушаю")}else if(!voiceSession){startWakeListener()}}
- say = { s -> if(voice&&!ttsReady){pendingSpeech=s}else if(voice&&ttsReady){val autoStyle=when{Regex("(?i)(опасн|срочно|ошибк|нельзя|предупрежд|внимани)").containsMatchIn(s)->"serious";Regex("[!?]").containsMatchIn(s)&&Regex("(?i)(здорово|отлично|ура|класс|супер|рада)").containsMatchIn(s)->"cheerful";Regex("(?i)(не переживай|спокойно|давай разберём|понимаю|всё получится)").containsMatchIn(s)->"calm";else->"mita_soft"};val style=if(voiceStyle=="auto")autoStyle else voiceStyle;val pitch=when(style){"mita_soft"->1.10f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.00f;else->1.06f};val rate=when(style){"mita_soft"->0.96f;"cheerful"->1.08f;"serious"->0.91f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);val speakResult=tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila_"+System.currentTimeMillis());if(speakResult==TextToSpeech.ERROR&&voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},350)}else if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},350)}
+ say = { s ->
+   if(!voice){if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},250)}
+   else if(!ttsReady){pendingSpeech=s;status="ГОТОВЛЮ ГОЛОСОВОЙ ОТВЕТ"}
+   else{
+    val autoStyle=when{Regex("(?i)(опасн|срочно|ошибк|нельзя|предупрежд|внимани)").containsMatchIn(s)->"serious";Regex("[!?]").containsMatchIn(s)&&Regex("(?i)(здорово|отлично|ура|класс|супер|рада)").containsMatchIn(s)->"cheerful";Regex("(?i)(не переживай|спокойно|давай разберём|понимаю|всё получится)").containsMatchIn(s)->"calm";else->"mita_soft"}
+    val style=if(voiceStyle=="auto")autoStyle else voiceStyle
+    val pitch=when(style){"mita_soft"->1.10f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.00f;else->1.06f}
+    val rate=when(style){"mita_soft"->0.96f;"cheerful"->1.08f;"serious"->0.91f;"calm"->0.88f;else->1.0f}
+    tts.setPitch(pitch);tts.setSpeechRate(rate)
+    tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
+     override fun onStart(id:String?){}
+     override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{status="ОШИБКА ОЗВУЧИВАНИЯ";if(voiceSession)launchListening()}}
+     override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ ТЕБЯ";launchListening()}else status="ГОТОВА"}}
+    })
+    val speakResult=runCatching{tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila_"+System.currentTimeMillis())}.getOrDefault(TextToSpeech.ERROR)
+    if(speakResult==TextToSpeech.ERROR){status="НЕ УДАЛОСЬ ЗАПУСТИТЬ ГОЛОС";if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},500)}
+    else status="ОТВЕЧАЮ ГОЛОСОМ"
+   }
+  }
 
  fun send(input:String?=null){
  val q=(input?:draft).trim();if(q.isEmpty()||busy)return
@@ -214,7 +232,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
  msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {
   val localReply=if(localModelReady)runCatching{if(!localAiReady){MilaLocalAi.initialize(c,msgs.dropLast(1).takeLast(20).map{MilaTurn(it.text,it.user)});localAiReady=true};val webContext=withContext(Dispatchers.IO){searchMilaWeb(q)};val prompt=if(webContext.isBlank())q else "Вопрос: $q\n\nРезультаты веб-поиска:\n$webContext\n\nИспользуй результаты как контекст, не выдумывай факты и ответь по-русски.";MilaLocalAi.reply(prompt)}.getOrElse{"Ошибка локальной модели: "+(it.message?.take(160)?:"неизвестная ошибка")} else "Сначала скачай локальную модель Qwen3 в настройках MILA.";
   localReply
-};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
+};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";say(reply)}}
  fun loadLocalAi(){
   if(!localModelReady||localAiReady||localAiBusy)return
   scope.launch{
