@@ -7,6 +7,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
@@ -84,7 +85,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   triggered=true
   stopRecognizer()
   try{
-   tts?.setOnUtteranceProgressListener(object:TextToSpeech.UtteranceProgressListener(){
+   tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
     override fun onStart(id:String?){}
     override fun onError(id:String?){handler.post{beginCommandListening()}}
     override fun onDone(id:String?){handler.post{beginCommandListening()}}
