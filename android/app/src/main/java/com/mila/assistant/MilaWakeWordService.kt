@@ -429,6 +429,7 @@ class MilaWakeWordService : Service() {
             .apply()
         sendBroadcast(Intent(ACTION_VOICE_COMMAND).setPackage(packageName).putExtra("command", command))
         val open = Intent(this, MainActivity::class.java).apply {
+            putExtra("mila_wake_dialog", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val pending = PendingIntent.getActivity(this, WAKE_ID, open,
