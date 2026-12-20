@@ -12,8 +12,8 @@ android {
         applicationId = "com.mila.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.9.9"
+        versionCode = 18
+        versionName = "0.9.10"
     }
 
     buildFeatures {
