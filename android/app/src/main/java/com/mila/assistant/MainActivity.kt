@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -66,10 +68,21 @@ private enum class Page { HOME, CHAT, SCREEN, COMMANDS, SETTINGS }
  DisposableEffect(tts){onDispose{tts.stop();tts.shutdown()}}
  LaunchedEffect(ttsReady){if(ttsReady){tts.language=Locale("ru","RU"); val v=tts.voices?.firstOrNull{it.locale.language=="ru"&&(it.name.contains("female",true)||it.name.contains("woman",true))};if(v!=null)tts.voice=v}}
  LaunchedEffect(msgs.size){val a=JSONArray();msgs.takeLast(100).forEach{a.put(JSONObject().put("text",it.text).put("user",it.user))};p.edit().putString("chat_history",a.toString()).apply()}
- val speech=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->if(r.resultCode==Activity.RESULT_OK){val heard=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty();if(heard.isNotBlank()){if(voiceSession)voiceInput=heard else draft=heard;page=Page.CHAT}}else if(voiceSession){status="НЕ УСЛЫШАЛА · НАЖМИ МИКРОФОН"}}
- val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){voiceSession=true;val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PROMPT,"Говори с MILA")};try{speech.launch(i)}catch(_:Exception){voiceSession=false;Toast.makeText(c,"Нет распознавания речи",Toast.LENGTH_SHORT).show()}}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
+ val recognizer=remember{if(SpeechRecognizer.isRecognitionAvailable(c))SpeechRecognizer.createSpeechRecognizer(c)else null}
+ fun launchListening(){if(!voiceSession)return;val r=recognizer;if(r==null){voiceSession=false;status="РАСПОЗНАВАНИЕ НЕДОСТУПНО";Toast.makeText(c,"На телефоне нет службы распознавания речи",Toast.LENGTH_LONG).show();return};val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)};try{r.startListening(i);status="СЛУШАЮ"}catch(_:Exception){voiceSession=false;status="НЕ УДАЛОСЬ ВКЛЮЧИТЬ МИКРОФОН"}}
+ DisposableEffect(recognizer){recognizer?.setRecognitionListener(object:RecognitionListener{
+  override fun onReadyForSpeech(params:Bundle?){if(voiceSession)status="СЛУШАЮ"}
+  override fun onBeginningOfSpeech(){status="СЛУШАЮ ТЕБЯ"}
+  override fun onRmsChanged(rmsdB:Float){}
+  override fun onBufferReceived(buffer:ByteArray?){}
+  override fun onEndOfSpeech(){if(voiceSession)status="ОБРАБАТЫВАЮ РЕЧЬ"}
+  override fun onError(error:Int){if(voiceSession){status="СЛУШАЮ";android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},650)}}
+  override fun onResults(results:Bundle?){val heard=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(heard.isNotBlank()&&voiceSession){voiceInput=heard;page=Page.CHAT}else if(voiceSession){android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},350)}}
+  override fun onPartialResults(partialResults:Bundle?){}
+  override fun onEvent(eventType:Int,params:Bundle?){}
+ });onDispose{recognizer?.cancel();recognizer?.destroy()}}
+ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){voiceSession=true;page=Page.CHAT;launchListening()}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
  val screen=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->Toast.makeText(c,if(r.resultCode==Activity.RESULT_OK)"Доступ разрешён. Анализ экрана ещё не подключён." else "Отменено",Toast.LENGTH_LONG).show()}
- fun launchListening(){if(!voiceSession)return;val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PROMPT,"MILA слушает тебя")};try{speech.launch(i)}catch(_:Exception){voiceSession=false;status="ГОЛОСОВОЙ РЕЖИМ ОСТАНОВЛЕН"}}
  fun say(s:String){if(voice&&ttsReady)tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}
  fun send(){val q=draft.trim();if(q.isEmpty()||busy)return;msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {val online=if(endpoint.isNotBlank())withContext(Dispatchers.IO){runCatching{ask(endpoint,model,msgs.takeLast(18))}.getOrNull()}else null;online?:offline(q)};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
  LaunchedEffect(voiceInput){if(voiceInput.isNotBlank()){draft=voiceInput;voiceInput="";send()}}
@@ -78,7 +91,7 @@ private enum class Page { HOME, CHAT, SCREEN, COMMANDS, SETTINGS }
   Box(Modifier.weight(1f).fillMaxWidth()){
    when(page){
     Page.HOME->Home(onVoice={mic.launch(Manifest.permission.RECORD_AUDIO)},onChat={page=Page.CHAT},onCmd={draft=it;send()},onScreen={page=Page.SCREEN},note=note,setNote={note=it;p.edit().putString("quick_note",it).apply()})
-    Page.CHAT->Chat(msgs,draft,{draft=it},busy,voiceSession,{send()},{if(voiceSession){voiceSession=false;status="ГОТОВА";tts.stop()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
+    Page.CHAT->Chat(msgs,draft,{draft=it},busy,voiceSession,{send()},{if(voiceSession){voiceSession=false;status="ГОТОВА";tts.stop();recognizer?.cancel()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
     Page.SCREEN->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Spacer(Modifier.height(20.dp));Orb(130);Text("SCREEN INTELLIGENCE",color=blue,fontSize=10.sp);Text("Понимание экрана",color=white,fontSize=23.sp);Text("Android запросит разрешение на захват. Реальный захват, выделение области и ИИ-анализ пока не реализованы.",color=muted,fontSize=12.sp,lineHeight=18.sp,modifier=Modifier.padding(12.dp));Button(onClick={val m=c.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager;screen.launch(m.createScreenCaptureIntent())}){Text("Запросить разрешение")}}
     Page.COMMANDS->Commands(onCmd={draft=it;send()},onAlarm={try{c.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_MESSAGE,"MILA"))}catch(_:Exception){}},onReminder={try{c.startActivity(Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE,"Напоминание MILA").putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,System.currentTimeMillis()+3600000))}catch(_:Exception){}})
     Page.SETTINGS->Settings(endpoint,{endpoint=it},model,{model=it},voice,{voice=it;p.edit().putBoolean("voice_enabled",it).apply()},{p.edit().putString("ollama_url",endpoint.trim().trimEnd('/')).putString("ollama_model",model.trim()).apply();Toast.makeText(c,"Сохранено",Toast.LENGTH_SHORT).show()},{msgs.clear();p.edit().remove("chat_history").apply()})
