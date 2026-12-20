@@ -82,6 +82,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
   if(triggered)return
   triggered=true;stopRecognizer()
   MainActivity.wakeRequested=true
+  sendBroadcast(Intent("com.mila.assistant.WAKE_DETECTED").setPackage(packageName))
   val launch=Intent(this,MainActivity::class.java).apply{action="com.mila.assistant.WAKE_DIALOG";putExtra("mila_wake_dialog",true);addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)}
   val pending=PendingIntent.getActivity(this,WAKE_ID,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   val n=Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Мила услышала тебя").setContentText("Нажми, чтобы открыть голосовой диалог").setContentIntent(pending).setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER).build()
