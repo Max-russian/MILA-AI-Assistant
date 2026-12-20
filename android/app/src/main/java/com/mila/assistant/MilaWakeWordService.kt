@@ -182,6 +182,7 @@ class MilaWakeWordService : Service() {
     private fun updateNotification(message: String) {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val open = Intent(this, MainActivity::class.java).apply {
+            putExtra("mila_wake_dialog", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val pending = PendingIntent.getActivity(this, FOREGROUND_ID, open,
