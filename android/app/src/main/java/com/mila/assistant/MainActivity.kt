@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); window.statusBarColor=android.graphics.Color.rgb(8,9,20); window.navigationBarColor=android.graphics.Color.rgb(8,9,20); if(intent?.getBooleanExtra("mila_wake_dialog",false)==true) wakeRequested=true; setContent { ThemeMila { AppMila() } } }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.getBooleanExtra("mila_wake_dialog",false)){ wakeRequested=true; recreate() } }
 }
-private val bg=Color(0xFF08060D); private val panel=Color(0xCC171020); private val violet=Color(0xFFB58AFF); private val blue=Color(0xFFCEB6FF); private val white=Color(0xFFF8F3FF); private val muted=Color(0xFFA79AAF); private val line=Color(0xFF40334F)
+private val bg=Color(0xFF090E1A); private val panel=Color(0xE8172235); private val violet=Color(0xFF8D79F6); private val blue=Color(0xFF9CCBFF); private val white=Color(0xFFF3F6FF); private val muted=Color(0xFF9AA8C3); private val line=Color(0xFF34445F)
 private fun pref(c:Context)=c.getSharedPreferences("mila_preferences",Context.MODE_PRIVATE)
 private data class Msg(val text:String,val user:Boolean)
 private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
@@ -263,10 +263,30 @@ private fun searchMilaWeb(query:String):String{
  if(query.length<12 || query.lowercase(Locale("ru")).matches(Regex(".*(привет|спасибо|как дела|пока|доброе утро|добрый вечер).*"))) return ""
  return try{
   val url=URL("https://html.duckduckgo.com/html/?q="+java.net.URLEncoder.encode(query,"UTF-8"))
-  val conn=(url.openConnection() as HttpURLConnection).apply{connectTimeout=7000;readTimeout=9000;setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")}
-  try{val html=conn.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText().take(400000)}
-   val results=Regex("(?s)<div class=\"result[^\"]*\".*?</div>\\s*</div>").findAll(html).take(5).map{it.value}
-   results.mapNotNull{block->val title=Regex("(?s)class=\"result__a\"[^>]*>(.*?)</a>").find(block)?.groupValues?.get(1);val desc=Regex("(?s)class=\"result__snippet\"[^>]*>(.*?)</(?:a|div)>").find(block)?.groupValues?.get(1);fun clean(v:String)=v.replace(Regex("<[^>]+>")," ").replace("&amp;","&").replace("&quot;","\"").replace(Regex("\\s+")," ").trim();val t=title?.let{clean(it)}.orEmpty();val d=desc?.let{clean(it)}.orEmpty();if(t.isBlank()&&d.isBlank())null else (t+" — "+d).take(500)}.joinToString("\\n").take(2200)
+  val conn=(url.openConnection() as HttpURLConnection).apply{
+   connectTimeout=7000
+   readTimeout=9000
+   instanceFollowRedirects=true
+   setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  }
+  try{
+   val html=conn.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText().take(400000)}
+   val titleRegex=Regex("(?s)<a[^>]*class=\"result__a\"[^>]*>(.*?)</a>")
+   val snippetRegex=Regex("(?s)<(?:a|div)[^>]*class=\"result__snippet\"[^>]*>(.*?)</(?:a|div)>")
+   val titles=titleRegex.findAll(html).take(5).map{it.groupValues[1]}.toList()
+   val snippets=snippetRegex.findAll(html).take(5).map{it.groupValues[1]}.toList()
+   fun cleanHtml(value:String):String{
+    return value.replace(Regex("<[^>]+>")," ")
+     .replace("&amp;","&").replace("&quot;","\"")
+     .replace("&#x27;","'").replace("&lt;","<").replace("&gt;",">")
+     .replace("&#39;","'").replace("&nbsp;"," ")
+     .replace(Regex("\\s+")," ").trim()
+   }
+   titles.mapIndexedNotNull{index,title->
+    val t=cleanHtml(title)
+    val d=snippets.getOrNull(index)?.let{cleanHtml(it)}.orEmpty()
+    if(t.isBlank()&&d.isBlank())null else (t+" — "+d).take(500)
+   }.joinToString("\n").take(2200)
   }finally{conn.disconnect()}
  }catch(_:Exception){""}
 }
@@ -308,13 +328,30 @@ private fun Orb(size:Int){
 }
 @Composable private fun Home(onVoice:()->Unit,onWake:()->Unit,onChat:()->Unit,onCmd:(String)->Unit,onScreen:()->Unit,note:String,setNote:(String)->Unit){
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp)){
-  Text("ТВОЙ ЛИЧНЫЙ",color=muted,fontSize=10.sp,letterSpacing=2.sp);Text("AI-компаньон",color=white,fontSize=28.sp,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(12.dp))
-  Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xBFFFFFFF),Color(0x554F70A8),Color(0x3344C8E8))),RoundedCornerShape(30.dp)).padding(1.dp).background(Brush.linearGradient(listOf(Color(0xDD30304F),Color(0xAA15283D),Color(0xCC171B30))),RoundedCornerShape(29.dp)).border(1.dp,Brush.linearGradient(listOf(Color(0xAAFFFFFF),Color(0x5572CFFF),Color(0x559B83FF))),RoundedCornerShape(29.dp)).padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){Spacer(Modifier.height(8.dp));Orb(126);Text("Я MILA",color=white,fontSize=24.sp,fontWeight=FontWeight.SemiBold);Text("Слушаю. Думаю. Помогаю.",color=Color(0xFFC5C5E0),fontSize=12.sp);Spacer(Modifier.height(17.dp));Button(onClick=onVoice,modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(18.dp),colors=ButtonDefaults.buttonColors(containerColor=violet)){Icon(Icons.Default.Mic,null);Spacer(Modifier.width(8.dp));Text("Начать голосовой разговор")};TextButton(onClick=onChat){Text("Текстовый чат",color=blue)};OutlinedButton(onClick=onWake,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.RecordVoiceOver,null);Spacer(Modifier.width(7.dp));Text("Активация: «Привет, Мила»")}}
-  Spacer(Modifier.height(18.dp));Text("БЫСТРЫЕ ДЕЙСТВИЯ",color=muted,fontSize=10.sp,letterSpacing=1.5.sp);Spacer(Modifier.height(9.dp))
-  Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){Tile("Таймер","5 минут",Icons.Default.Timer,Modifier.weight(1f)){onCmd("Таймер на 5 минут")};Tile("Будильник","Выбрать время",Icons.Default.Alarm,Modifier.weight(1f)){onCmd("Открой будильник")}}
-  Spacer(Modifier.height(9.dp));Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){Tile("Экран","Разобрать задачу",Icons.Default.ScreenshotMonitor,Modifier.weight(1f),onScreen);Tile("YouTube","Открыть приложение",Icons.Default.PlayCircle,Modifier.weight(1f)){onCmd("Открой YouTube")}}
-  Spacer(Modifier.height(16.dp));Text("МОЯ ЗАМЕТКА",color=muted,fontSize=10.sp,letterSpacing=1.5.sp);Spacer(Modifier.height(8.dp))
-  Glass{BasicTextField(value=note,onValueChange=setNote,modifier=Modifier.fillMaxWidth().heightIn(min=55.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=white,fontSize=13.sp),decorationBox={inner->Box{if(note.isEmpty())Text("Сохрани здесь важную мысль…",color=muted,fontSize=12.sp);inner()}});Text("Автосохранение на устройстве",color=muted,fontSize=9.sp,modifier=Modifier.padding(top=8.dp))}
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Column{Text("MILA / PERSONAL AI",color=Color(0xFF8F9AB8),fontSize=10.sp,letterSpacing=2.sp);Text("Твой AI-компаньон",color=white,fontSize=25.sp,fontWeight=FontWeight.Bold)}
+   Box(Modifier.clip(CircleShape).background(Color(0xFF183D3A)).padding(horizontal=11.dp,vertical=7.dp)){Row(verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF5DE0B0)));Spacer(Modifier.width(6.dp));Text("OFFLINE AI",color=Color(0xFF9BE8CE),fontSize=9.sp,fontWeight=FontWeight.SemiBold)}}
+  }
+  Spacer(Modifier.height(18.dp))
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(Color(0xFF242044),Color(0xFF152C43),Color(0xFF101A2D)))).border(1.dp,Color(0xFF465477),RoundedCornerShape(30.dp)).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("ЛИЧНЫЙ ПОМОЩНИК",color=Color(0xFFB7C7EA),fontSize=9.sp,letterSpacing=1.6.sp);Icon(Icons.Default.AutoAwesome,null,tint=Color(0xFFB7A0FF),modifier=Modifier.size(18.dp))}
+   Spacer(Modifier.height(8.dp));Orb(118)
+   Text("Привет. Я MILA.",color=white,fontSize=25.sp,fontWeight=FontWeight.Bold)
+   Text("Работаю на твоём телефоне. С интернетом ищу свежую информацию, без него использую локальную модель и историю диалога.",color=Color(0xFFBAC6DD),fontSize=11.sp,lineHeight=16.sp)
+   Spacer(Modifier.height(18.dp))
+   Button(onClick=onVoice,modifier=Modifier.fillMaxWidth().height(54.dp),shape=RoundedCornerShape(18.dp),colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF8D79F6))){Icon(Icons.Default.Mic,null);Spacer(Modifier.width(9.dp));Text("Начать разговор",fontWeight=FontWeight.SemiBold)}
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(9.dp)){
+    OutlinedButton(onClick=onChat,modifier=Modifier.weight(1f),shape=RoundedCornerShape(15.dp)){Icon(Icons.Default.Chat,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Text("Чат")}
+    OutlinedButton(onClick=onWake,modifier=Modifier.weight(1f),shape=RoundedCornerShape(15.dp)){Icon(Icons.Default.RecordVoiceOver,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Text("Wake word")}
+   }
+  }
+  Spacer(Modifier.height(22.dp));Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Text("БЫСТРЫЕ ДЕЙСТВИЯ",color=Color(0xFF9AA8C3),fontSize=10.sp,letterSpacing=1.6.sp);Text("НА ТЕЛЕФОНЕ",color=Color(0xFF65728C),fontSize=9.sp)}
+  Spacer(Modifier.height(10.dp))
+  Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Tile("Таймер","5 минут",Icons.Default.Timer,Modifier.weight(1f)){onCmd("Таймер на 5 минут")};Tile("Будильник","Выбрать время",Icons.Default.Alarm,Modifier.weight(1f)){onCmd("Открой будильник")}}
+  Spacer(Modifier.height(10.dp));Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){Tile("Экран","Функция настройки",Icons.Default.ScreenshotMonitor,Modifier.weight(1f),onScreen);Tile("YouTube","Открыть приложение",Icons.Default.PlayCircle,Modifier.weight(1f)){onCmd("Открой YouTube")}}
+  Spacer(Modifier.height(20.dp));Text("БЫСТРАЯ ЗАМЕТКА",color=Color(0xFF9AA8C3),fontSize=10.sp,letterSpacing=1.6.sp);Spacer(Modifier.height(9.dp))
+  Glass{BasicTextField(value=note,onValueChange=setNote,modifier=Modifier.fillMaxWidth().heightIn(min=58.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=white,fontSize=13.sp),decorationBox={inner->Box{if(note.isEmpty())Text("Сохрани здесь важную мысль…",color=muted,fontSize=12.sp);inner()}});Text("Сохраняется только на этом устройстве",color=Color(0xFF8290A9),fontSize=9.sp,modifier=Modifier.padding(top=9.dp))}
+  Spacer(Modifier.height(18.dp))
  }
 }
 @Composable private fun Tile(title:String,sub:String,icon:androidx.compose.ui.graphics.vector.ImageVector,mod:Modifier=Modifier,onClick:()->Unit){Column(mod.clip(RoundedCornerShape(19.dp)).background(Brush.linearGradient(listOf(Color(0xAAFFFFFF),Color(0x442C4A70),Color(0x55231F40)))).border(1.dp,Brush.linearGradient(listOf(Color(0x77FFFFFF),Color(0x4472CFFF),Color(0x449B83FF))),RoundedCornerShape(19.dp)).clickable(onClick=onClick).padding(13.dp)){Icon(icon,null,tint=blue);Spacer(Modifier.height(10.dp));Text(title,color=white,fontSize=14.sp,fontWeight=FontWeight.SemiBold);Text(sub,color=muted,fontSize=10.sp)}}
@@ -334,7 +371,7 @@ private fun Orb(size:Int){
 @Composable private fun Settings(voice:Boolean,setVoice:(Boolean)->Unit,voiceStyle:String,setVoiceStyle:(String)->Unit,openTtsSettings:()->Unit,clear:()->Unit,localModelReady:Boolean,localAiReady:Boolean,localAiBusy:Boolean,localAiProgress:Int,localAiStatus:String,downloadLocalModel:()->Unit,loadLocalModel:()->Unit){
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){Text("ПЕРСОНАЛИЗАЦИЯ",color=white,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
  Glass{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Озвучивать ответы",color=white);Text("Голос русского движка Android. Тембр зависит от установленных голосов.",color=muted,fontSize=10.sp)};Switch(voice,setVoice)}}
- Spacer(Modifier.height(12.dp));Glass{Text("НЕЙРОСЕТЕВОЙ РУССКИЙ ГОЛОС",color=blue,fontSize=10.sp);Text("Чтобы MILA говорила естественнее, установи RuVoice TTS и выбери в нём голос Ксения. После установки открой системные настройки синтеза речи и назначь RuVoice движком по умолчанию. Затем полностью перезапусти MILA. Это самостоятельный голос, не копия актрисы MiSide.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp));Button(onClick=openTtsSettings,modifier=Modifier.fillMaxWidth()){Text("Настроить движок и голос Android")};Text("Профиль манеры речи",color=blue,fontSize=10.sp,modifier=Modifier.padding(top=10.dp));val styles=listOf("auto" to "Автоматически","mita_soft" to "Мягкая","cheerful" to "Весёлая","calm" to "Спокойная","serious" to "Серьёзная");styles.forEach{(id,title)->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable{setVoiceStyle(id)}.padding(vertical=9.dp,horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){Text(title,color=if(voiceStyle==id)blue else white,modifier=Modifier.weight(1f));if(voiceStyle==id)Icon(Icons.Default.Check,null,tint=blue)}}};Spacer(Modifier.height(12.dp));Glass{Text("ЛОКАЛЬНАЯ НЕЙРОСЕТЬ · ОФЛАЙН",color=blue,fontSize=10.sp);Text("Qwen3 0.6B · около 328 МБ. Модель работает прямо на телефоне и не требует API-ключа. Первый запуск скачивает файл один раз.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp));Text(localAiStatus,color=if(localAiReady)Color(0xFF91E5B5)else muted,fontSize=11.sp);if(localAiBusy&&localAiProgress>0)Text("Загрузка модели: $localAiProgress%",color=blue,fontSize=10.sp,modifier=Modifier.padding(top=6.dp));Button(onClick=downloadLocalModel,enabled=!localAiBusy&&!localModelReady,modifier=Modifier.fillMaxWidth().padding(top=8.dp)){Text(if(localModelReady)"Модель скачана" else "Скачать модель · 328 МБ")};if(localModelReady&&!localAiReady)OutlinedButton(onClick=loadLocalModel,enabled=!localAiBusy,modifier=Modifier.fillMaxWidth()){Text("Загрузить нейросеть")};Text("Пока офлайн-режим отвечает текстом. Анализ камеры и экрана пока использует интернет.",color=muted,fontSize=9.sp,lineHeight=14.sp,modifier=Modifier.padding(top=8.dp))};Spacer(Modifier.height(12.dp));Glass{Text("ИНТЕРНЕТ И ПАМЯТЬ",color=blue,fontSize=10.sp);Text("Когда сеть доступна, MILA получает справочные результаты веб-поиска и передаёт их локальной Qwen3. Без интернета использует локальную модель и сохранённую историю разговоров.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp))}
+ Spacer(Modifier.height(12.dp));Glass{Text("НЕЙРОСЕТЕВОЙ РУССКИЙ ГОЛОС",color=blue,fontSize=10.sp);Text("Чтобы MILA говорила естественнее, установи RuVoice TTS и выбери в нём голос Ксения. После установки открой системные настройки синтеза речи и назначь RuVoice движком по умолчанию. Затем полностью перезапусти MILA. Это самостоятельный голос, не копия актрисы MiSide.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp));Button(onClick=openTtsSettings,modifier=Modifier.fillMaxWidth()){Text("Настроить движок и голос Android")};Text("Профиль манеры речи",color=blue,fontSize=10.sp,modifier=Modifier.padding(top=10.dp));val styles=listOf("auto" to "Автоматически","mita_soft" to "Мягкая","cheerful" to "Весёлая","calm" to "Спокойная","serious" to "Серьёзная");styles.forEach{(id,title)->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable{setVoiceStyle(id)}.padding(vertical=9.dp,horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){Text(title,color=if(voiceStyle==id)blue else white,modifier=Modifier.weight(1f));if(voiceStyle==id)Icon(Icons.Default.Check,null,tint=blue)}}};Spacer(Modifier.height(12.dp));Glass{Text("ЛОКАЛЬНАЯ НЕЙРОСЕТЬ · ОФЛАЙН",color=blue,fontSize=10.sp);Text("Qwen3 0.6B · около 328 МБ. Модель работает прямо на телефоне и не требует API-ключа. Первый запуск скачивает файл один раз.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp));Text(localAiStatus,color=if(localAiReady)Color(0xFF91E5B5)else muted,fontSize=11.sp);if(localAiBusy&&localAiProgress>0)Text("Загрузка модели: $localAiProgress%",color=blue,fontSize=10.sp,modifier=Modifier.padding(top=6.dp));Button(onClick=downloadLocalModel,enabled=!localAiBusy&&!localModelReady,modifier=Modifier.fillMaxWidth().padding(top=8.dp)){Text(if(localModelReady)"Модель скачана" else "Скачать модель · 328 МБ")};if(localModelReady&&!localAiReady)OutlinedButton(onClick=loadLocalModel,enabled=!localAiBusy,modifier=Modifier.fillMaxWidth()){Text("Загрузить нейросеть")};Text("Локальная Qwen3 обрабатывает текст. Для анализа камеры и экрана понадобится отдельная модель компьютерного зрения.",color=muted,fontSize=9.sp,lineHeight=14.sp,modifier=Modifier.padding(top=8.dp))};Spacer(Modifier.height(12.dp));Glass{Text("ИНТЕРНЕТ И ПАМЯТЬ",color=blue,fontSize=10.sp);Text("Когда сеть доступна, MILA получает справочные результаты веб-поиска и передаёт их локальной Qwen3. Без интернета использует локальную модель и сохранённую историю разговоров.",color=muted,fontSize=11.sp,lineHeight=16.sp,modifier=Modifier.padding(vertical=8.dp))}
  Spacer(Modifier.height(12.dp));Glass{Text("ПАМЯТЬ",color=blue,fontSize=10.sp);Text("История чата и заметка хранятся на телефоне.",color=muted,fontSize=11.sp,modifier=Modifier.padding(vertical=8.dp));OutlinedButton(onClick=clear,modifier=Modifier.fillMaxWidth()){Text("Очистить историю")}}
  Text("MILA ANDROID · 0.9.0",color=muted,fontSize=9.sp,modifier=Modifier.padding(12.dp))
  }
