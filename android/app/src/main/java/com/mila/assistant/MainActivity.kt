@@ -128,10 +128,7 @@ private fun ask(base:String,model:String,h:List<Msg>):String{require(model.isNot
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){Text("КОМАНДНЫЙ ЦЕНТР",color=white,fontSize=22.sp,fontWeight=FontWeight.SemiBold);Text("Команды выполняются средствами Android.",color=muted,fontSize=11.sp,modifier=Modifier.padding(vertical=10.dp))
  Glass{Text("ЗАПУСК ПРИЛОЖЕНИЙ",color=blue,fontSize=10.sp);listOf("Открой YouTube","Открой Telegram","Открой WhatsApp","Открой Chrome","Открой Spotify","Открой настройки").forEach{Row(Modifier.fillMaxWidth().clickable{onCmd(it)}.padding(vertical=11.dp)){Text(it,color=white,modifier=Modifier.weight(1f));Icon(Icons.Default.ChevronRight,null,tint=muted)}}}
  Spacer(Modifier.height(12.dp));Glass{Text("ТАЙМЕРЫ И НАПОМИНАНИЯ",color=blue,fontSize=10.sp);Row(Modifier.fillMaxWidth().clickable(onClick=onAlarm).padding(vertical=12.dp)){Text("Установить будильник",color=white)};Row(Modifier.fillMaxWidth().clickable(onClick=onReminder).padding(vertical=12.dp)){Text("Создать событие в календаре",color=white)};Row(Modifier.fillMaxWidth().clickable{onCmd("Таймер на 5 минут")}.padding(vertical=12.dp)){Text("Таймер на 5 минут",color=white)}}
- Spacer(Modifier.height(12.dp));Glass{Text("ПРИМЕРЫ",color=blue,fontSize=10.sp);Text("«Открой Telegram»
-«Таймер на 15 минут»
-«Будильник на 07:30»
-«Напомни купить продукты»",color=muted,fontSize=12.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))}
+  Spacer(Modifier.height(12.dp));Glass{Text("ПРИМЕРЫ",color=blue,fontSize=10.sp);Text("«Открой Telegram»\\n«Таймер на 15 минут»\\n«Будильник на 07:30»\\n«Напомни купить продукты»",color=muted,fontSize=12.sp,lineHeight=22.sp,modifier=Modifier.padding(top=8.dp))}
  }
 }
 @Composable private fun Settings(endpoint:String,setEndpoint:(String)->Unit,model:String,setModel:(String)->Unit,voice:Boolean,setVoice:(Boolean)->Unit,save:()->Unit,clear:()->Unit){
