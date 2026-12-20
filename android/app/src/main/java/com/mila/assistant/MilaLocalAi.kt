@@ -59,40 +59,49 @@ object MilaLocalAi {
 
             destination.parentFile?.mkdirs()
             val partial = File(destination.parentFile, "$MODEL_NAME.part")
-            partial.delete()
+            // Keep partial bytes so interrupted downloads can resume.
+            var downloadedBeforeRequest = partial.length().coerceAtMost(MAX_MODEL_BYTES)
+            if (downloadedBeforeRequest >= MAX_MODEL_BYTES) {
+                partial.delete()
+                downloadedBeforeRequest = 0L
+            }
 
             val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 30_000
-                readTimeout = 60_000
+                readTimeout = 120_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MILA-Android/0.9.5")
+                setRequestProperty("User-Agent", "MILA-Android/0.9.6")
+                if (downloadedBeforeRequest > 0L) setRequestProperty("Range", "bytes=$downloadedBeforeRequest-")
             }
 
             try {
                 val response = connection.responseCode
-                if (response !in 200..299) error("Сервер модели ответил HTTP $response")
-                val expectedLength = connection.contentLengthLong
-                if (expectedLength > 0L && expectedLength !in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
-                    error("Неожиданный размер модели: $expectedLength байт")
+                if (downloadedBeforeRequest > 0L && response == HttpURLConnection.HTTP_OK) {
+                    // Server ignored Range; restart cleanly instead of appending duplicate bytes.
+                    partial.delete()
+                    downloadedBeforeRequest = 0L
+                } else if (downloadedBeforeRequest > 0L && response != HttpURLConnection.HTTP_PARTIAL) {
+                    error("Не удалось продолжить загрузку: HTTP $response")
+                } else if (response !in 200..299) {
+                    error("Сервер модели ответил HTTP $response")
                 }
-
-                // Hugging Face/Xet may use chunked transfer and report contentLength = -1.
-                // Keep progress moving using the published artifact size as an estimate.
-                val progressLength = if (expectedLength > 0L) expectedLength else ESTIMATED_MODEL_BYTES
-                var downloaded = 0L
+                val remainingLength = connection.contentLengthLong
+                val totalExpectedLength = if (response == HttpURLConnection.HTTP_PARTIAL && remainingLength > 0L) downloadedBeforeRequest + remainingLength else remainingLength
+                if (totalExpectedLength > 0L && totalExpectedLength !in MIN_MODEL_BYTES..MAX_MODEL_BYTES) error("Неожиданный полный размер модели: $totalExpectedLength байт")
+                val progressLength = if (totalExpectedLength > 0L) totalExpectedLength else ESTIMATED_MODEL_BYTES
+                var downloaded = downloadedBeforeRequest
                 var lastProgressAt = 0L
                 var lastPercent = -1
                 connection.inputStream.use { input ->
-                    partial.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(128 * 1024)
+                    java.io.FileOutputStream(partial, downloadedBeforeRequest > 0L).buffered().use { output ->
+                        val buffer = ByteArray(256 * 1024)
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
                             downloaded += count
-                            val percent = ((downloaded * 100L) / progressLength)
-                                .toInt().coerceIn(0, 99)
+                            val percent = ((downloaded * 100L) / progressLength).toInt().coerceIn(0, 99)
                             val now = System.currentTimeMillis()
                             if (percent != lastPercent || now - lastProgressAt >= 500L) {
                                 lastPercent = percent
@@ -100,14 +109,14 @@ object MilaLocalAi {
                                 mainHandler.post { onProgress(percent) }
                             }
                         }
+                        output.flush()
                     }
                 }
-
                 if (downloaded !in MIN_MODEL_BYTES..MAX_MODEL_BYTES) {
-                    error("Файл модели скачался не полностью: $downloaded байт")
+                    error("Получено " + (downloaded / (1024L * 1024L)) + " МБ из примерно 977 МБ. Загрузка сохранена — повтори попытку.")
                 }
-                if (expectedLength > 0L && downloaded != expectedLength) {
-                    error("Размер файла не совпал: получено $downloaded из $expectedLength байт")
+                if (totalExpectedLength > 0L && downloaded != totalExpectedLength) {
+                    error("Размер файла не совпал. Получено " + (downloaded / (1024L * 1024L)) + " МБ. Загрузка сохранена — повтори попытку.")
                 }
                 if (destination.exists()) destination.delete()
                 if (!partial.renameTo(destination)) {
@@ -118,7 +127,7 @@ object MilaLocalAi {
                 File(destination.parentFile, "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm").delete()
                 mainHandler.post { onProgress(100) }
             } catch (error: Exception) {
-                partial.delete()
+                // Preserve the .part file for the next Range request.
                 throw error
             } finally {
                 connection.disconnect()
