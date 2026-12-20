@@ -78,6 +78,19 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  val c= LocalContext.current; val p=remember{pref(c)}; var page by remember{mutableStateOf(Page.HOME)}; var draft by remember{mutableStateOf("")}; var apiKey by remember{mutableStateOf(loadSecret(c,"groq_api_key"))}; var model by remember{mutableStateOf(p.getString("groq_model","openai/gpt-oss-20b")?: "openai/gpt-oss-20b")}; var voice by remember{mutableStateOf(p.getBoolean("voice_enabled",true))}; var voiceStyle by remember{mutableStateOf(p.getString("voice_style","mita_soft")?:"mita_soft")}; var screenQuestion by remember{mutableStateOf("Опиши, что сейчас открыто на экране, и помоги разобраться.")}; var voiceSession by remember{mutableStateOf(false)}; var voiceInput by remember{mutableStateOf("")}; var busy by remember{mutableStateOf(false)}; var note by remember{mutableStateOf(p.getString("quick_note","")?: "")}; var status by remember{mutableStateOf("ГОТОВА")}
  val scope=rememberCoroutineScope()
  val msgs=remember { val a=mutableListOf<Msg>(); try { val j=JSONArray(p.getString("chat_history","[]")); for(i in 0 until j.length()) a.add(Msg(j.getJSONObject(i).optString("text"),j.getJSONObject(i).optBoolean("user"))) }catch(_:Exception){}; mutableStateListOf<Msg>().also{it.addAll(a)} }
+ var pendingCallName by remember{mutableStateOf("")}
+ var pendingCallNumber by remember{mutableStateOf("")}
+ var pendingCallQuery by remember{mutableStateOf("")}
+ val contactsPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  val query=pendingCallQuery
+  if(granted&&query.isNotBlank()){
+   val found=findMilaContact(c,query)
+   if(found!=null){pendingCallName=found.first;pendingCallNumber=found.second}
+   else{msgs.add(Msg("Не нашла контакт «"+query+"» в телефонной книге. Проверь имя в контактах.",false));pendingCallQuery=""}
+  }else if(!granted&&query.isNotBlank()){
+   msgs.add(Msg("Чтобы найти человека по имени, разреши MILA доступ к контактам в системном запросе Android. Номер вручную вводить не нужно.",false));pendingCallQuery=""
+  }
+ }
  var ttsReady by remember{mutableStateOf(false)}; val tts=remember{TextToSpeech(c){ttsReady=it==TextToSpeech.SUCCESS}}
  DisposableEffect(tts){onDispose{tts.stop();tts.shutdown()}}
  LaunchedEffect(ttsReady){if(ttsReady){tts.language=Locale("ru","RU")}}
@@ -97,7 +110,20 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  });onDispose{recognizer?.cancel();recognizer?.destroy()}}
  val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){voiceSession=true;page=Page.CHAT;launchListening()}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
  fun say(s:String){if(voice&&ttsReady){val style=voiceStyle;val pitch=when(style){"mita_soft"->1.12f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.02f;else->1.08f};val rate=when(style){"mita_soft"->0.94f;"cheerful"->1.06f;"serious"->0.96f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}}
- fun send(){val q=draft.trim();if(q.isEmpty()||busy)return;msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {val online=if(apiKey.isNotBlank())withContext(Dispatchers.IO){runCatching{askGroq(apiKey,model,msgs.takeLast(20),note)}.fold({it},{err->"Не получилось связаться с Groq. Проверь API-ключ, интернет и выбранную модель. Подробность: ${err.message?.take(140)?:"ошибка соединения"}"})}else null;online?:offline(q)};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
+ fun send(){
+ val q=draft.trim();if(q.isEmpty()||busy)return
+ val call=Regex("(?i)^(?:позвони|набери|вызови)(?:\\s+(?:контакту|человеку))?\\s+(.+)$").find(q)
+ if(call!=null){
+  msgs.add(Msg(q,true));draft="";page=Page.CHAT
+  val query=call.groupValues[1].trim();pendingCallQuery=query
+  if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED){
+   val found=findMilaContact(c,query)
+   if(found!=null){pendingCallName=found.first;pendingCallNumber=found.second}
+   else{msgs.add(Msg("Не нашла контакт «"+query+"» в телефонной книге. Проверь, как записано имя.",false));pendingCallQuery=""}
+  }else contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+  return
+ }
+ msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {val online=if(apiKey.isNotBlank())withContext(Dispatchers.IO){runCatching{askGroq(apiKey,model,msgs.takeLast(20),note)}.fold({it},{err->"Не получилось связаться с Groq. Проверь API-ключ, интернет и выбранную модель. Подробность: ${err.message?.take(140)?:"ошибка соединения"}"})}else null;online?:offline(q)};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
  LaunchedEffect(voiceInput){if(voiceInput.isNotBlank()){draft=voiceInput;voiceInput="";send()}}
  Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF252044),bg,Color(0xFF102C3B)))).statusBarsPadding().navigationBarsPadding()){
   Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically){Orb(42);Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("M I L A",color=white,fontSize=20.sp,fontWeight=FontWeight.Bold,letterSpacing=2.sp);Text(page.name+"  ·  "+status,color=muted,fontSize=8.sp)};Icon(Icons.Default.MoreHoriz,null,tint=blue)}
@@ -111,6 +137,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
     Page.SETTINGS->Settings(apiKey,{apiKey=it},model,{model=it},voice,{voice=it;p.edit().putBoolean("voice_enabled",it).apply()},voiceStyle,{voiceStyle=it;p.edit().putString("voice_style",it).apply()},{val saved=saveSecret(c,"groq_api_key",apiKey.trim());p.edit().putString("groq_model",model.trim()).apply();Toast.makeText(c,if(saved)"Настройки Groq сохранены" else "Не удалось безопасно сохранить ключ",Toast.LENGTH_LONG).show()},{try{c.startActivity(Intent("com.android.settings.TTS_SETTINGS"))}catch(_:Exception){c.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}},{msgs.clear();p.edit().remove("chat_history").apply()})
    }
   }
+  if(pendingCallNumber.isNotBlank()) AlertDialog(onDismissRequest={pendingCallName="";pendingCallNumber="";pendingCallQuery=""},containerColor=Color(0xFF20243A),title={Text("Подтвердить звонок",color=white)},text={Text("Найден контакт: "+pendingCallName+"\\n"+pendingCallNumber+"\\nОткрыть номер в приложении телефона?",color=muted)},confirmButton={TextButton(onClick={try{c.startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:"+pendingCallNumber)))}catch(_:Exception){Toast.makeText(c,"Не удалось открыть приложение телефона",Toast.LENGTH_SHORT).show()};pendingCallName="";pendingCallNumber="";pendingCallQuery=""}){Text("Открыть номер",color=blue)}},dismissButton={TextButton(onClick={pendingCallName="";pendingCallNumber="";pendingCallQuery=""}){Text("Отмена",color=muted)}})
   Row(Modifier.fillMaxWidth().background(Color(0xF20D1020)).border(1.dp,line).padding(vertical=7.dp),horizontalArrangement=Arrangement.SpaceEvenly){
    Nav("Главная",Icons.Default.Home,page==Page.HOME){page=Page.HOME};Nav("Чат",Icons.Default.Forum,page==Page.CHAT){page=Page.CHAT};Nav("Экран",Icons.Default.CenterFocusStrong,page==Page.SCREEN){page=Page.SCREEN};Nav("Камера",Icons.Default.Videocam,page==Page.CAMERA){page=Page.CAMERA};Nav("Команды",Icons.Default.Bolt,page==Page.COMMANDS){page=Page.COMMANDS};Nav("Профиль",Icons.Default.Tune,page==Page.SETTINGS){page=Page.SETTINGS}
   }
@@ -125,15 +152,6 @@ private fun findMilaContact(c:Context,query:String):Pair<String,String>?{
 private fun phoneCommand(c:Context,raw:String):String?{
  val q=raw.lowercase(Locale("ru","RU"))
  if(q.contains("включи управление телефоном")||q.contains("настрой управление")){c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));return "Открыла специальные возможности. Найди MILA и включи службу вручную."}
- if(q.startsWith("позвони ")||q.startsWith("набери ")||q.startsWith("вызови ")){
-  val who=raw.substringAfter(" ").trim()
-  if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED){
-   if(c is Activity)ActivityCompat.requestPermissions(c,arrayOf(Manifest.permission.READ_CONTACTS),741)
-   return "Разреши MILA доступ к контактам и повтори команду. Без этого я не могу безопасно найти нужного человека."
-  }
-  val found=findMilaContact(c,who)?:return "Не нашла контакт «"+who+"» в телефонной книге."
-  return try{c.startActivity(Intent(Intent.ACTION_DIAL,Uri.parse("tel:"+found.second))); "Открыла номер "+found.first+" в приложении телефона. Проверь имя и нажми кнопку вызова."}catch(_:Exception){"Не удалось открыть приложение телефона."}
- }
  val service=MilaAccessibilityService.instance
  if(q=="назад"||q.contains("нажми назад"))return if(service?.global("back")==true)"Возвращаюсь назад." else "Чтобы управлять экраном, включи службу MILA в специальных возможностях."
  if(q=="домой"||q.contains("на главный экран"))return if(service?.global("home")==true)"Перехожу на главный экран." else "Сначала включи службу MILA в специальных возможностях."
