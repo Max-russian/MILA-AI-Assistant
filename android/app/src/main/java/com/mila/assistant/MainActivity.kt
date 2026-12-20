@@ -81,6 +81,13 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  var pendingCallName by remember{mutableStateOf("")}
  var pendingCallNumber by remember{mutableStateOf("")}
  var pendingCallQuery by remember{mutableStateOf("")}
+ val callPhonePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+  if(granted&&pendingCallNumber.isNotBlank()){
+   try{c.startActivity(Intent(Intent.ACTION_CALL,Uri.parse("tel:"+Uri.encode(pendingCallNumber))));msgs.add(Msg("Звоню контакту "+pendingCallName+".",false))}
+   catch(_:Exception){msgs.add(Msg("Не удалось начать звонок. Проверь SIM-карту и настройки телефона.",false))}
+  }else if(!granted){msgs.add(Msg("Для прямого звонка нужно разрешить MILA совершать звонки.",false))}
+  pendingCallName="";pendingCallNumber="";pendingCallQuery=""
+ }
  fun placeMilaCall(){
   val number=pendingCallNumber
   val name=pendingCallName
@@ -89,16 +96,9 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
    if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.CALL_PHONE)==PackageManager.PERMISSION_GRANTED){
     c.startActivity(Intent(Intent.ACTION_CALL,Uri.parse("tel:"+Uri.encode(number))))
     msgs.add(Msg("Звоню контакту "+name+".",false))
+    pendingCallName="";pendingCallNumber="";pendingCallQuery=""
    }else{callPhonePermission.launch(Manifest.permission.CALL_PHONE)}
-  }catch(_:Exception){msgs.add(Msg("Android не разрешил начать звонок. Проверь разрешение на звонки и SIM-карту.",false))}
-  pendingCallName="";pendingCallNumber="";pendingCallQuery=""
- }
- val callPhonePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-  if(granted&&pendingCallNumber.isNotBlank()){
-   try{c.startActivity(Intent(Intent.ACTION_CALL,Uri.parse("tel:"+Uri.encode(pendingCallNumber))));msgs.add(Msg("Звоню контакту "+pendingCallName+".",false))}
-   catch(_:Exception){msgs.add(Msg("Не удалось начать звонок. Проверь SIM-карту и настройки телефона.",false))}
-  }else if(!granted){msgs.add(Msg("Для прямого звонка нужно разрешить MILA совершать звонки.",false))}
-  pendingCallName="";pendingCallNumber="";pendingCallQuery=""
+  }catch(_:Exception){msgs.add(Msg("Android не разрешил начать звонок. Проверь разрешение на звонки и SIM-карту.",false));pendingCallName="";pendingCallNumber="";pendingCallQuery=""}
  }
  val contactsPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
   val query=pendingCallQuery
@@ -131,7 +131,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  fun say(s:String){if(voice&&ttsReady){val style=voiceStyle;val pitch=when(style){"mita_soft"->1.12f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.02f;else->1.08f};val rate=when(style){"mita_soft"->0.94f;"cheerful"->1.06f;"serious"->0.96f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}}
  fun send(){
  val q=draft.trim();if(q.isEmpty()||busy)return
- val call=Regex("(?i)^(?:позвони|набери|вызови)(?:\\s+(?:контакту|человеку))?\\s+(.+)$").find(q)
+ val callText=q.replace(Regex("(?i)^\\s*(?:мила|mila)[,!:;]?\\s*"),"").trim();val call=Regex("(?i)^(?:позвони|набери|вызови)(?:\\s+(?:контакту|человеку))?\\s+(.+)$").find(callText)
  if(call!=null){
   msgs.add(Msg(q,true));draft="";page=Page.CHAT
   val query=call.groupValues[1].trim();pendingCallQuery=query
