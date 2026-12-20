@@ -1,24 +1,33 @@
 # MILA — Android AI Assistant
 
-MILA is being rebuilt as an Android-first personal AI assistant. The previous Windows/Python desktop application has been retired from the active repository.
+MILA is an Android-first personal AI assistant built with Kotlin and Jetpack Compose.
 
 ## Android app
 
-The Android project lives in `android/` and is built with Kotlin, Jetpack Compose and Gradle.
+The Android project lives in `android/`.
 
-### Planned capabilities
-- Russian-language chat and conversation history.
-- Voice input and female text-to-speech output.
-- Offline-capable local features and a pluggable AI provider for online or local-network inference.
-- Android actions only through explicit permissions and user confirmation where required.
-- Reminders, timers and alarms using Android APIs.
-- Dark sci-fi interface with an animated assistant core.
+### Current capabilities
+- Russian-language chat with conversation history stored on the device.
+- Voice input and Android text-to-speech (works with the installed RuVoice TTS engine).
+- Offline text chat using the on-device Qwen3-0.6B model through Google's LiteRT-LM runtime.
+- Online DeepSeek chat remains available when an API key and internet connection are configured; local inference is used when the online request is unavailable.
+- Android actions through explicit permissions and Android APIs.
+- Camera and screen analysis currently require the online vision provider.
+- Dark sci-fi interface.
+
+### On-device AI model
+Open **Profile → Local neural network · Offline** and tap **Download model**. MILA downloads the Qwen3-0.6B LiteRT-LM model (approximately 328 MiB) once into private app storage. After that, the text model can run without an internet connection or API key.
+
+The model is published by LiteRT Community under the Apache 2.0 license:
+https://huggingface.co/litert-community/Qwen3-0.6B
+
+The LiteRT-LM runtime is provided by Google:
+https://developers.google.com/edge/litert-lm/android
 
 ### Build
 Open the **Actions** tab and run **Build MILA Android APK**, or push a change under `android/`. The workflow builds a debug APK and publishes it as an artifact.
 
-The current APK workflow is for development/testing. A signed release build and real AI provider configuration will be added after the Android app foundation is implemented.
+This is a development build. Test the local model on the target phone after installing the APK; actual speed and memory use depend on the phone's chipset and Android build.
 
 ## Important
-Ollama is not an Android app runtime. If you want to use an Ollama model running on your PC, the Android app must connect to that PC over the local network. Fully offline on-device AI requires a compatible mobile inference runtime and model.
-
+The local model is a compact text assistant. Offline camera/screen understanding, offline speech recognition, and background wake-word reliability are separate features and are not implied by the local text model.
