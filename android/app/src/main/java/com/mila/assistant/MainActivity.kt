@@ -242,7 +242,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
      val answer=MilaLocalAi.replyStreaming(prompt){chunk,isFinal->
       val chunkIndex=streamedCount.incrementAndGet()
       android.os.Handler(android.os.Looper.getMainLooper()).post{
-       if(voiceSession&&voice){
+       if(voiceSession){
         if(isFinal){
          tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){
           override fun onStart(id:String?){}
