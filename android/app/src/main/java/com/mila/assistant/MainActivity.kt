@@ -148,7 +148,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
     )
    }
   }
-  onDispose{if(page==Page.CAMERA)geminiLive.close()}
+  onDispose{geminiLive.close()}
  }
  fun send(){
  val q=draft.trim();if(q.isEmpty()||busy)return
