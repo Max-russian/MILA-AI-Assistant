@@ -188,15 +188,15 @@ object MilaLocalAi {
                         ),
                         initialMessages = initial,
                         samplerConfig = SamplerConfig(
-                            topK = 40,
-                            topP = 0.90,
-                            temperature = 0.60
+                            topK = 24,
+                            topP = 0.85,
+                            temperature = 0.55
                         ),
                         thinkingConfig = ThinkingConfig(
-                            enableThinking = true,
-                            thinkingTokenBudget = 256
+                            enableThinking = false,
+                            thinkingTokenBudget = 0
                         ),
-                        maxOutputToken = 768
+                        maxOutputToken = 384
                     )
                 )
             } catch (error: Exception) {
