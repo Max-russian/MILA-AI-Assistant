@@ -218,4 +218,56 @@ object MilaLocalAi {
             "Я не смогла сформировать ответ. Попробуй спросить иначе."
         }
     }
+
+    /**
+     * Streams complete sentence-sized pieces while the model is still generating.
+     * The final flag marks the last piece so the caller can resume microphone input
+     * only after its TTS utterance has finished.
+     */
+    suspend fun replyStreaming(
+        prompt: String,
+        onSentence: (text: String, isFinal: Boolean) -> Unit
+    ): String = withContext(dispatcher) {
+        val activeConversation = checkNotNull(conversation) {
+            "Локальная нейросеть ещё не загружена."
+        }
+        val answer = StringBuilder()
+        val pending = StringBuilder()
+        var heldSentence: String? = null
+
+        fun holdSentence(sentence: String) {
+            val clean = sentence.trim()
+            if (clean.isBlank()) return
+            heldSentence?.let { previous -> onSentence(previous, false) }
+            heldSentence = clean
+        }
+
+        activeConversation.sendMessageAsync(prompt).collect { chunk ->
+            val piece = chunk.toString()
+            answer.append(piece)
+            pending.append(piece)
+
+            while (true) {
+                val current = pending.toString()
+                val boundary = Regex("[.!?…。！？\\n]").find(current) ?: break
+                val end = boundary.range.last + 1
+                val sentence = current.substring(0, end).trim()
+                pending.delete(0, end)
+                if (sentence.isNotBlank()) holdSentence(sentence)
+            }
+        }
+
+        val tail = pending.toString().trim()
+        if (tail.isNotBlank()) {
+            heldSentence?.let { previous -> onSentence(previous, false) }
+            heldSentence = tail
+        }
+
+        val finalAnswer = answer.toString().trim().ifBlank {
+            "Я не смогла сформировать ответ. Попробуй спросить иначе."
+        }
+        if (heldSentence == null) heldSentence = finalAnswer
+        heldSentence?.let { onSentence(it, true) }
+        finalAnswer
+    }
 }
