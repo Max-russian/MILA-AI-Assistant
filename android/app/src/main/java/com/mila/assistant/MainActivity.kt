@@ -32,6 +32,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -118,7 +119,7 @@ private fun ask(base:String,model:String,h:List<Msg>):String{require(model.isNot
 @Composable private fun Chat(messages:List<Msg>,draft:String,setDraft:(String)->Unit,busy:Boolean,send:()->Unit,mic:()->Unit){
  Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(18.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically){Orb(40);Spacer(Modifier.width(10.dp));Column{Text(if(busy)"Обрабатываю…" else "MILA на связи",color=white,fontSize=14.sp);Text("Голосовой и текстовый режим",color=muted,fontSize=10.sp)}}
  LazyColumn(Modifier.weight(1f).padding(top=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){items(messages){m->Row(Modifier.fillMaxWidth(),horizontalArrangement=if(m.user)Arrangement.End else Arrangement.Start){Column(Modifier.widthIn(max=310.dp).background(if(m.user)Color(0xFF39315F) else panel,RoundedCornerShape(17.dp)).padding(12.dp)){Text(if(m.user)"ТЫ" else "MILA",color=if(m.user)blue else violet,fontSize=8.sp);Text(m.text,color=white,fontSize=13.sp,lineHeight=19.sp)}}};if(busy)item{Text("MILA печатает…",color=blue,fontSize=11.sp)}}
- Row(Modifier.fillMaxWidth().background(Panel2,RoundedCornerShape(22.dp)).padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){BasicTextField(draft,setDraft,Modifier.weight(1f).padding(vertical=12.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=white),decorationBox={inner->Box{if(draft.isEmpty())Text("Напиши сообщение…",color=muted);inner()}});IconButton(onClick=mic){Icon(Icons.Default.Mic,null,tint=blue)};IconButton(onClick=send){Icon(Icons.Default.Send,null,tint=violet)}}
+ Row(Modifier.fillMaxWidth().background(panel,RoundedCornerShape(22.dp)).padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){BasicTextField(draft,setDraft,Modifier.weight(1f).padding(vertical=12.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=white),decorationBox={inner->Box{if(draft.isEmpty())Text("Напиши сообщение…",color=muted);inner()}});IconButton(onClick=mic){Icon(Icons.Default.Mic,null,tint=blue)};IconButton(onClick=send){Icon(Icons.Default.Send,null,tint=violet)}}
  }
 }
 @Composable private fun Commands(onCmd:(String)->Unit,onAlarm:()->Unit,onReminder:()->Unit){
