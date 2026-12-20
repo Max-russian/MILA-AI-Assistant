@@ -3,6 +3,8 @@ import android.Manifest
 import android.graphics.Bitmap
 import android.app.Activity
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
@@ -118,6 +120,31 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  LaunchedEffect(msgs.size){val a=JSONArray();msgs.takeLast(100).forEach{a.put(JSONObject().put("text",it.text).put("user",it.user))};p.edit().putString("chat_history",a.toString()).apply()}
  val recognizer=remember{if(SpeechRecognizer.isRecognitionAvailable(c))SpeechRecognizer.createSpeechRecognizer(c)else null}
  fun launchListening(){if(!voiceSession)return;val r=recognizer;if(r==null){voiceSession=false;status="РАСПОЗНАВАНИЕ НЕДОСТУПНО";Toast.makeText(c,"На телефоне нет службы распознавания речи",Toast.LENGTH_LONG).show();return};val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)};try{r.startListening(i);status="СЛУШАЮ"}catch(_:Exception){voiceSession=false;status="НЕ УДАЛОСЬ ВКЛЮЧИТЬ МИКРОФОН"}}
+ fun stopWakeListener(){
+  try{c.stopService(Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_STOP))}catch(_:Exception){}
+ }
+ fun startWakeListener(){
+  if(!p.getBoolean("wake_word_enabled",false))return
+  if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return
+  try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java))}
+  catch(e:Exception){status="ФОНОВОЕ ПРОБУЖДЕНИЕ НЕ ЗАПУЩЕНО"}
+ }
+ DisposableEffect(c){
+  val receiver=object:BroadcastReceiver(){
+   override fun onReceive(context:Context?,intent:Intent?){
+    if(intent?.action=="com.mila.assistant.WAKE_DETECTED"){
+     MainActivity.wakeRequested=false
+     stopWakeListener()
+     page=Page.CHAT
+     voiceSession=true
+     status="МИЛА УСЛЫШАЛА ТЕБЯ"
+     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},500)
+    }
+   }
+  }
+  androidx.core.content.ContextCompat.registerReceiver(c,receiver,IntentFilter("com.mila.assistant.WAKE_DETECTED"),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+  onDispose{try{c.unregisterReceiver(receiver)}catch(_:Exception){}}
+ }
  DisposableEffect(recognizer){recognizer?.setRecognitionListener(object:RecognitionListener{
   override fun onReadyForSpeech(params:Bundle?){if(voiceSession)status="СЛУШАЮ"}
   override fun onBeginningOfSpeech(){status="СЛУШАЮ ТЕБЯ"}
@@ -129,9 +156,9 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   override fun onPartialResults(partialResults:Bundle?){}
   override fun onEvent(eventType:Int,params:Bundle?){}
  });onDispose{recognizer?.cancel();recognizer?.destroy()}}
- val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;launchListening()}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
+ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){stopWakeListener();voiceSession=true;if(page!=Page.CAMERA)page=Page.CHAT;launchListening()}else{voiceSession=false;Toast.makeText(c,"Разреши доступ к микрофону",Toast.LENGTH_SHORT).show()}}
  val wakePermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Активация «Привет, Мила» включена",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось включить фоновое прослушивание: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else Toast.makeText(c,"Для активации нужен доступ к микрофону",Toast.LENGTH_LONG).show()}
- LaunchedEffect(Unit){if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";launchListening()}else if(p.getBoolean("wake_word_enabled",false)&&androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java))}catch(_:Exception){status="НЕ УДАЛОСЬ ЗАПУСТИТЬ ФОНОВОЕ ПРОСЛУШИВАНИЕ"}}}
+ LaunchedEffect(Unit){if(MainActivity.wakeRequested){MainActivity.wakeRequested=false;page=Page.CHAT;voiceSession=true;status="ПРОБУЖДЕНА ПО ФРАЗЕ";launchListening()}else if(!voiceSession){startWakeListener()}}
  fun say(s:String){if(voice&&ttsReady){val style=voiceStyle;val pitch=when(style){"mita_soft"->1.12f;"cheerful"->1.18f;"serious"->0.94f;"calm"->1.02f;else->1.08f};val rate=when(style){"mita_soft"->0.94f;"cheerful"->1.06f;"serious"->0.96f;"calm"->0.88f;else->1.0f};tts.setPitch(pitch);tts.setSpeechRate(rate);tts.speak(s,TextToSpeech.QUEUE_FLUSH,null,"mila")}}
 
  fun send(){
@@ -154,8 +181,8 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   Box(Modifier.weight(1f).fillMaxWidth()){
    when(page){
     Page.HOME->Home(onVoice={mic.launch(Manifest.permission.RECORD_AUDIO)},onWake={val stop=Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_STOP);if(p.getBoolean("wake_word_enabled",false)){c.startService(stop);p.edit().putBoolean("wake_word_enabled",false).apply();Toast.makeText(c,"Активация отключена",Toast.LENGTH_SHORT).show()}else{if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){try{androidx.core.content.ContextCompat.startForegroundService(c,Intent(c,MilaWakeWordService::class.java));p.edit().putBoolean("wake_word_enabled",true).apply();Toast.makeText(c,"Скажи: Привет, Мила",Toast.LENGTH_LONG).show()}catch(e:Exception){Toast.makeText(c,"Не удалось запустить микрофон: "+(e.message?:"ошибка"),Toast.LENGTH_LONG).show()}}else wakePermission.launch(Manifest.permission.RECORD_AUDIO)}},onChat={page=Page.CHAT},onCmd={draft=it;send()},onScreen={page=Page.SCREEN},note=note,setNote={note=it;p.edit().putString("quick_note",it).apply()})
-    Page.CHAT->Chat(msgs,draft,{draft=it},busy,voiceSession,{send()},{if(voiceSession){voiceSession=false;status="ГОТОВА";tts.stop();recognizer?.cancel()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
-    Page.CAMERA->CameraPage(onFrame={cameraFrame=it},onMic={if(voiceSession){voiceSession=false;status="КАМЕРА АКТИВНА";tts.stop();recognizer?.cancel()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
+    Page.CHAT->Chat(msgs,draft,{draft=it},busy,voiceSession,{send()},{if(voiceSession){voiceSession=false;status="ГОТОВА";tts.stop();recognizer?.cancel();startWakeListener()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
+    Page.CAMERA->CameraPage(onFrame={cameraFrame=it},onMic={if(voiceSession){voiceSession=false;status="КАМЕРА АКТИВНА";tts.stop();recognizer?.cancel();startWakeListener()}else mic.launch(Manifest.permission.RECORD_AUDIO)})
     Page.SCREEN->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally){Spacer(Modifier.height(10.dp));Orb(110);Text("SCREEN INTELLIGENCE",color=blue,fontSize=10.sp);Text("MILA видит экран",color=white,fontSize=23.sp);Text("Снимок делается только после твоего нажатия. Для этого включи службу специальных возможностей MILA в системных настройках.",color=muted,fontSize=12.sp,lineHeight=18.sp,modifier=Modifier.padding(12.dp));BasicTextField(screenQuestion,{screenQuestion=it},Modifier.fillMaxWidth().background(panel,RoundedCornerShape(14.dp)).padding(12.dp),textStyle=MaterialTheme.typography.bodyMedium.copy(color=white),decorationBox={inner->Box{if(screenQuestion.isEmpty())Text("Что нужно посмотреть?",color=muted);inner()}});Spacer(Modifier.height(12.dp));Button(onClick={val svc=MilaAccessibilityService.instance;if(svc==null){Toast.makeText(c,"Сначала включи MILA в специальных возможностях",Toast.LENGTH_LONG).show();c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}else if(apiKey.isBlank()){Toast.makeText(c,"Сначала добавь Groq API-ключ в настройках",Toast.LENGTH_LONG).show();page=Page.SETTINGS}else{status="СНИМАЮ ЭКРАН";svc.capture{bitmap->if(bitmap==null){status="ОШИБКА СНИМКА";Toast.makeText(c,"Android не разрешил снять экран",Toast.LENGTH_LONG).show()}else{scope.launch{busy=true;val q=screenQuestion;msgs.add(Msg("Посмотри на мой экран: "+q,true));page=Page.CHAT;val answer=withContext(Dispatchers.IO){runCatching{askGroqVision(apiKey,q,bitmap)}.getOrElse{"Не удалось проанализировать экран: "+(it.message?:"ошибка")}};msgs.add(Msg(answer,false));busy=false;status="ГОТОВА";say(answer)}}}}},modifier=Modifier.fillMaxWidth()){Text("Сделать снимок и спросить MILA")};OutlinedButton(onClick={c.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},modifier=Modifier.fillMaxWidth()){Text("Настроить управление телефоном")}}
     Page.COMMANDS->Commands(onCmd={draft=it;send()},onAlarm={try{c.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_MESSAGE,"MILA"))}catch(_:Exception){}},onReminder={try{c.startActivity(Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE,"Напоминание MILA").putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,System.currentTimeMillis()+3600000))}catch(_:Exception){}})
     Page.SETTINGS->Settings(apiKey,{apiKey=it},model,{model=it},voice,{voice=it;p.edit().putBoolean("voice_enabled",it).apply()},voiceStyle,{voiceStyle=it;p.edit().putString("voice_style",it).apply()},{val saved=saveSecret(c,"groq_api_key",apiKey.trim());p.edit().putString("groq_model",model.trim()).apply();Toast.makeText(c,if(saved)"Настройки Groq сохранены" else "Не удалось безопасно сохранить ключ",Toast.LENGTH_LONG).show()},{try{c.startActivity(Intent("com.android.settings.TTS_SETTINGS"))}catch(_:Exception){c.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))}},{msgs.clear();p.edit().remove("chat_history").apply()})
