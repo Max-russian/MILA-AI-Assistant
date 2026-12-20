@@ -67,7 +67,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
      val clearSpeech=speechDuration>=500L&&maxSpeechLevel>=3.0f
      val words=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
      val scores=results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-     val confidenceOk=scores.isNullOrEmpty()||scores.any{it>=0.72f}
+     val confidenceOk=scores==null||scores.isEmpty()||scores.any{it>=0.72f}
      if(awaitingCommand){
       val command=words.firstOrNull().orEmpty().trim()
       if(command.isNotBlank())deliverCommand(command)else rearmWakeWord(500)
