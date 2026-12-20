@@ -139,6 +139,12 @@ object MilaLocalAi {
                     val text = turn.text.trim().take(900)
                     if (text.isBlank()) null
                     else if (turn.isUser) Message.user(text) else Message.model(text)
+                }.ifEmpty {
+                    // Qwen3's chat template expects at least one conversation message.
+                    listOf(
+                        Message.user("Начало диалога."),
+                        Message.model("Я здесь и готова помочь.")
+                    )
                 }
                 conversation = candidate.createConversation(
                     ConversationConfig(
