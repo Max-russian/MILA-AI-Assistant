@@ -29,6 +29,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
@@ -71,6 +72,7 @@ class MilaWakeWordService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val commandExecutor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
     @Volatile private var phase = Phase.WAKE
     private var tts: android.speech.tts.TextToSpeech? = null
@@ -115,6 +117,14 @@ class MilaWakeWordService : Service() {
                                 if (utteranceId == "mila_wake_ack") handler.post {
                                     if (phase == Phase.SPEAKING) phase = Phase.COMMAND
                                     updateNotification("Слушаю твою команду")
+                                }
+                                if (utteranceId == "mila_background_reply") handler.post {
+                                    phase = Phase.WAKE
+                                    updateNotification("Ответ не озвучен. Скажи «Привет, Мила»")
+                                }
+                                if (utteranceId == "mila_background_reply") handler.post {
+                                    phase = Phase.WAKE
+                                    updateNotification("Готова. Скажи «Привет, Мила»")
                                 }
                             }
                             override fun onError(utteranceId: String?) {
@@ -441,11 +451,54 @@ class MilaWakeWordService : Service() {
 
     private fun deliverCommand(command: String) {
         if (command.isBlank()) return
-        getSharedPreferences("mila_preferences", MODE_PRIVATE).edit()
+        val prefs = getSharedPreferences("mila_preferences", MODE_PRIVATE)
+        prefs.edit()
             .putString("pending_voice_command", command)
             .putLong("pending_voice_command_at", System.currentTimeMillis())
             .apply()
-        sendBroadcast(Intent(ACTION_VOICE_COMMAND).setPackage(packageName).putExtra("command", command))
+        if (MainActivity.voiceReceiverRegistered) {
+            sendBroadcast(Intent(ACTION_VOICE_COMMAND).setPackage(packageName).putExtra("command", command))
+        } else {
+            // If Android destroyed the Activity, answer in this foreground service.
+            commandExecutor.execute {
+                try {
+                    val stored = JSONArray(prefs.getString("chat_history", "[]"))
+                    val history = mutableListOf<MilaTurn>()
+                    for (index in 0 until stored.length()) {
+                        val item = stored.optJSONObject(index) ?: continue
+                        val text = item.optString("text").trim()
+                        if (text.isNotBlank()) history.add(MilaTurn(text, item.optBoolean("user")))
+                    }
+                    val answer = runBlocking {
+                        if (!MilaLocalAi.isLoaded()) MilaLocalAi.initialize(this@MilaWakeWordService, history.takeLast(8))
+                        MilaLocalAi.reply(command)
+                    }
+                    val updated = JSONArray()
+                    history.takeLast(98).forEach { turn ->
+                        updated.put(JSONObject().put("text", turn.text).put("user", turn.isUser))
+                    }
+                    updated.put(JSONObject().put("text", command).put("user", true))
+                    updated.put(JSONObject().put("text", answer).put("user", false))
+                    prefs.edit().putString("chat_history", updated.toString())
+                        .remove("pending_voice_command").remove("pending_voice_command_at").apply()
+                    handler.post {
+                        phase = Phase.SPEAKING
+                        updateNotification("Готовлю голосовой ответ")
+                        val result = tts?.speak(answer, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "mila_background_reply")
+                            ?: android.speech.tts.TextToSpeech.ERROR
+                        if (result == android.speech.tts.TextToSpeech.ERROR) {
+                            phase = Phase.WAKE
+                            updateNotification("Ответ готов. Скажи «Привет, Мила»")
+                        }
+                    }
+                } catch (error: Exception) {
+                    handler.post {
+                        phase = Phase.WAKE
+                        updateNotification("Команда сохранена. Открой MILA для ответа")
+                    }
+                }
+            }
+        }
         val open = Intent(this, MainActivity::class.java).apply {
             putExtra("mila_wake_dialog", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -489,6 +542,7 @@ class MilaWakeWordService : Service() {
         try { model?.close() } catch (_: Exception) { }
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) { }
         executor.shutdownNow()
+        commandExecutor.shutdownNow()
         super.onDestroy()
     }
 
