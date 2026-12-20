@@ -24,11 +24,12 @@ import java.util.concurrent.Executors
 data class MilaTurn(val text: String, val isUser: Boolean)
 
 object MilaLocalAi {
-    private const val MODEL_NAME = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
+    private const val MODEL_NAME = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm"
     private const val MODEL_URL =
-        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/$MODEL_NAME"
-    private const val MIN_MODEL_BYTES = 250L * 1024L * 1024L
-    private const val MAX_MODEL_BYTES = 500L * 1024L * 1024L
+        "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/$MODEL_NAME"
+    private const val MIN_MODEL_BYTES = 900L * 1024L * 1024L
+    private const val MAX_MODEL_BYTES = 1_100L * 1024L * 1024L
+    private const val ESTIMATED_MODEL_BYTES = 977L * 1024L * 1024L
 
     private val dispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "MILA-Local-AI")
@@ -65,7 +66,7 @@ object MilaLocalAi {
                 connectTimeout = 30_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MILA-Android/0.7")
+                setRequestProperty("User-Agent", "MILA-Android/0.9.5")
             }
 
             try {
@@ -76,18 +77,26 @@ object MilaLocalAi {
                     error("Неожиданный размер модели: $expectedLength байт")
                 }
 
+                // Hugging Face/Xet may use chunked transfer and report contentLength = -1.
+                // Keep progress moving using the published artifact size as an estimate.
+                val progressLength = if (expectedLength > 0L) expectedLength else ESTIMATED_MODEL_BYTES
                 var downloaded = 0L
+                var lastProgressAt = 0L
+                var lastPercent = -1
                 connection.inputStream.use { input ->
                     partial.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
+                        val buffer = ByteArray(128 * 1024)
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
                             downloaded += count
-                            if (expectedLength > 0L) {
-                                val percent = ((downloaded * 100L) / expectedLength)
-                                    .toInt().coerceIn(0, 100)
+                            val percent = ((downloaded * 100L) / progressLength)
+                                .toInt().coerceIn(0, 99)
+                            val now = System.currentTimeMillis()
+                            if (percent != lastPercent || now - lastProgressAt >= 500L) {
+                                lastPercent = percent
+                                lastProgressAt = now
                                 mainHandler.post { onProgress(percent) }
                             }
                         }
@@ -105,6 +114,8 @@ object MilaLocalAi {
                     partial.copyTo(destination, overwrite = true)
                     partial.delete()
                 }
+                // Remove the previous 0.6B file only after the new model is safely in place.
+                File(destination.parentFile, "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm").delete()
                 mainHandler.post { onProgress(100) }
             } catch (error: Exception) {
                 partial.delete()
@@ -168,15 +179,15 @@ object MilaLocalAi {
                         ),
                         initialMessages = initial,
                         samplerConfig = SamplerConfig(
-                            topK = 32,
-                            topP = 0.88,
-                            temperature = 0.58
+                            topK = 40,
+                            topP = 0.90,
+                            temperature = 0.60
                         ),
                         thinkingConfig = ThinkingConfig(
-                            enableThinking = false,
-                            thinkingTokenBudget = 0
+                            enableThinking = true,
+                            thinkingTokenBudget = 256
                         ),
-                        maxOutputToken = 512
+                        maxOutputToken = 768
                     )
                 )
             } catch (error: Exception) {
