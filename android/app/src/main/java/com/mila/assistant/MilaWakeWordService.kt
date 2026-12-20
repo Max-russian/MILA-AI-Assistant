@@ -46,7 +46,7 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
  private fun createRecognizer(){
   stopRecognizer()
   try{
-   recognizer=if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
+   recognizer=SpeechRecognizer.createSpeechRecognizer(this)
    recognizer?.setRecognitionListener(object:RecognitionListener{
     override fun onReadyForSpeech(params:Bundle?){listening=true}
     override fun onBeginningOfSpeech(){}
@@ -71,7 +71,6 @@ class MilaWakeWordService : Service(), TextToSpeech.OnInitListener {
    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3)
-   putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
   }
   try{listening=true;recognizer?.startListening(req)}catch(_:Exception){listening=false;scheduleRestart(1200)}
  }
