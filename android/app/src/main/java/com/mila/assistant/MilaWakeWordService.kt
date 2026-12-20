@@ -297,6 +297,8 @@ class MilaWakeWordService : Service() {
 
         var activeRecognizer: Recognizer? = null
         var recognizerPhase: Phase? = null
+        var commandBuffer = StringBuilder()
+        var lastCommandPartAt = 0L
         val samples = ShortArray(bufferSamples)
         try {
             recorder.startRecording()
@@ -312,8 +314,16 @@ class MilaWakeWordService : Service() {
                     try { activeRecognizer?.close() } catch (_: Exception) { }
                     val currentModel = model ?: throw IllegalStateException("Модель не загружена")
                     activeRecognizer = if (currentPhase == Phase.WAKE) {
-                        Recognizer(currentModel, SAMPLE_RATE.toFloat(), JSONArray().put("привет мила").toString())
+                        try {
+                            Recognizer(currentModel, SAMPLE_RATE.toFloat(), JSONArray().put("привет мила").toString())
+                        } catch (_: Exception) {
+                            // Some packaged Russian graphs do not support runtime grammar.
+                            // Fall back to the full offline graph and still require an exact phrase.
+                            Recognizer(currentModel, SAMPLE_RATE.toFloat())
+                        }
                     } else {
+                        commandBuffer = StringBuilder()
+                        lastCommandPartAt = 0L
                         Recognizer(currentModel, SAMPLE_RATE.toFloat())
                     }
                     recognizerPhase = currentPhase
@@ -331,7 +341,17 @@ class MilaWakeWordService : Service() {
                             }
                         }
                     } else if (currentPhase == Phase.COMMAND && result.isNotBlank()) {
-                        handler.post { deliverCommand(result) }
+                        if (commandBuffer.isNotEmpty()) commandBuffer.append(' ')
+                        commandBuffer.append(result)
+                        lastCommandPartAt = System.currentTimeMillis()
+                    }
+                }
+                if (currentPhase == Phase.COMMAND && commandBuffer.isNotEmpty() &&
+                    System.currentTimeMillis() - lastCommandPartAt >= 1200L) {
+                    val completeCommand = commandBuffer.toString().trim()
+                    commandBuffer = StringBuilder()
+                    if (completeCommand.isNotBlank()) {
+                        handler.post { deliverCommand(completeCommand) }
                         phase = Phase.STOPPED
                     }
                 }
