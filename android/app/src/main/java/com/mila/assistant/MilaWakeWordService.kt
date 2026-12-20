@@ -54,6 +54,21 @@ class MilaWakeWordService : Service() {
 
     private enum class Phase { WAKE, SPEAKING, COMMAND, STOPPED }
 
+    private val resumeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_RESUME_COMMAND -> if (running.get()) {
+                    phase = Phase.COMMAND
+                    updateNotification("Слушаю твою команду")
+                }
+                ACTION_RESUME_WAKE -> if (running.get()) {
+                    phase = Phase.WAKE
+                    updateNotification("Скажи «Привет, Мила»")
+                }
+            }
+        }
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
@@ -72,6 +87,9 @@ class MilaWakeWordService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        androidx.core.content.ContextCompat.registerReceiver(this, resumeReceiver,
+            android.content.IntentFilter().apply { addAction(ACTION_RESUME_COMMAND); addAction(ACTION_RESUME_WAKE) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         startForegroundCompat("Подготавливаю локальное распознавание")
         try {
             wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
@@ -464,6 +482,7 @@ class MilaWakeWordService : Service() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(resumeReceiver) } catch (_: Exception) { }
         stopAll()
         try { tts?.shutdown() } catch (_: Exception) { }
         try { model?.close() } catch (_: Exception) { }
