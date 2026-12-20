@@ -11,6 +11,7 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
 
 /** Gemini Live camera stream: JPEG video frames at 1 FPS and text prompts from Android speech recognition. */
 class MilaGeminiLive {
@@ -22,6 +23,8 @@ class MilaGeminiLive {
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
     @Volatile private var closedByUser = false
+    @Volatile private var processingFrame = false
+    private val frameExecutor = Executors.newSingleThreadExecutor()
     private val responseBuffer = StringBuilder()
 
     fun connect(apiKey: String, onText: (String) -> Unit, onStatus: (String) -> Unit) {
@@ -31,7 +34,7 @@ class MilaGeminiLive {
         synchronized(responseBuffer) { responseBuffer.setLength(0) }
 
         val url = HttpUrl.Builder()
-            .scheme("wss")
+            .scheme("https")
             .host("generativelanguage.googleapis.com")
             .addPathSegments("ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
             .addQueryParameter("key", apiKey)
@@ -100,26 +103,32 @@ class MilaGeminiLive {
     }
 
     fun sendVideoFrame(bitmap: Bitmap) {
-        if (!ready) return
-        try {
-            val maxSide = 768
-            val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
-            val frame = if (scale < 1f) Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * scale).toInt().coerceAtLeast(1),
-                (bitmap.height * scale).toInt().coerceAtLeast(1),
-                true
-            ) else bitmap
-            val output = ByteArrayOutputStream()
-            frame.compress(Bitmap.CompressFormat.JPEG, 65, output)
-            if (frame !== bitmap) frame.recycle()
-            val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-            val message = JSONObject().put("realtimeInput", JSONObject().put("video",
-                JSONObject().put("data", encoded).put("mimeType", "image/jpeg")
-            ))
-            socket?.send(message.toString())
-        } catch (_: Exception) {
-            // A dropped frame should not interrupt the live session.
+        if (!ready || processingFrame) return
+        processingFrame = true
+        frameExecutor.execute {
+            try {
+                if (!ready) return@execute
+                val maxSide = 768
+                val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height))
+                val frame = if (scale < 1f) Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                ) else bitmap
+                val output = ByteArrayOutputStream()
+                frame.compress(Bitmap.CompressFormat.JPEG, 65, output)
+                if (frame !== bitmap) frame.recycle()
+                val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                val message = JSONObject().put("realtimeInput", JSONObject().put("video",
+                    JSONObject().put("data", encoded).put("mimeType", "image/jpeg")
+                ))
+                socket?.send(message.toString())
+            } catch (_: Exception) {
+                // A dropped frame should not interrupt the live session.
+            } finally {
+                processingFrame = false
+            }
         }
     }
 
