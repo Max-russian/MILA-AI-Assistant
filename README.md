@@ -31,3 +31,10 @@ This is a development build. Test the local model on the target phone after inst
 
 ## Important
 The local model is a compact text assistant. Offline camera/screen understanding, offline speech recognition, and background wake-word reliability are separate features and are not implied by the local text model.
+
+
+## MILA Android 0.8.0
+
+- Голосовое распознавание использует системную службу Android без принудительного offline-режима, который мог отключать распознавание при отсутствии русской офлайн-модели.
+- Ответы идут сначала через DeepSeek Flash с серверным веб-поиском по необходимости; локальная Qwen3 0.6B используется как резерв без сети.
+- Локальная модель больше не загружается автоматически при старте приложения, чтобы не замедлять голосовой диалог и не занимать память без необходимости.
