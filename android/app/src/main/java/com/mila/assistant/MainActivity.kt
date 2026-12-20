@@ -90,7 +90,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
    try{c.startActivity(Intent(Intent.ACTION_CALL,Uri.parse("tel:"+Uri.encode(pendingCallNumber))));msgs.add(Msg("Звоню контакту "+pendingCallName+".",false))}
    catch(_:Exception){msgs.add(Msg("Не удалось начать звонок. Проверь SIM-карту и настройки телефона.",false))}
   }else if(!granted){msgs.add(Msg("Для прямого звонка нужно разрешить MILA совершать звонки.",false))}
-  pendingCallName="";pendingCallNumber="";pendingCallQuery=""
+  pendingCallName="";pendingCallNumber="";pendingCallQuery="";if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},1200)
  }
  fun placeMilaCall(){
   val number=pendingCallNumber
@@ -100,7 +100,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
    if(androidx.core.content.ContextCompat.checkSelfPermission(c,Manifest.permission.CALL_PHONE)==PackageManager.PERMISSION_GRANTED){
     c.startActivity(Intent(Intent.ACTION_CALL,Uri.parse("tel:"+Uri.encode(number))))
     msgs.add(Msg("Звоню контакту "+name+".",false))
-    pendingCallName="";pendingCallNumber="";pendingCallQuery=""
+    pendingCallName="";pendingCallNumber="";pendingCallQuery="";if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},1800)
    }else{callPhonePermission.launch(Manifest.permission.CALL_PHONE)}
   }catch(_:Exception){msgs.add(Msg("Android не разрешил начать звонок. Проверь разрешение на звонки и SIM-карту.",false));pendingCallName="";pendingCallNumber="";pendingCallQuery=""}
  }
@@ -111,7 +111,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
    if(found!=null){pendingCallName=found.first;pendingCallNumber=found.second;placeMilaCall()}
    else{msgs.add(Msg("Не нашла контакт «"+query+"» в телефонной книге. Проверь имя в контактах.",false));pendingCallQuery=""}
   }else if(!granted&&query.isNotBlank()){
-   msgs.add(Msg("Чтобы найти человека по имени, разреши MILA доступ к контактам.",false));pendingCallQuery=""
+   msgs.add(Msg("Чтобы найти человека по имени, разреши MILA доступ к контактам.",false));pendingCallQuery="";if(voiceSession)android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},900)
   }
  }
  var cameraFrame by remember{mutableStateOf<Bitmap?>(null)}; var ttsReady by remember{mutableStateOf(false)}; val tts=remember{TextToSpeech(c){ttsReady=it==TextToSpeech.SUCCESS}}
@@ -119,7 +119,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
  LaunchedEffect(ttsReady){if(ttsReady){tts.language=Locale("ru","RU")}}
  LaunchedEffect(msgs.size){val a=JSONArray();msgs.takeLast(100).forEach{a.put(JSONObject().put("text",it.text).put("user",it.user))};p.edit().putString("chat_history",a.toString()).apply()}
  val recognizer=remember{if(SpeechRecognizer.isRecognitionAvailable(c))SpeechRecognizer.createSpeechRecognizer(c)else null}
- fun launchListening(){if(!voiceSession)return;val r=recognizer;if(r==null){voiceSession=false;status="РАСПОЗНАВАНИЕ НЕДОСТУПНО";Toast.makeText(c,"На телефоне нет службы распознавания речи",Toast.LENGTH_LONG).show();return};val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)};try{r.startListening(i);status="СЛУШАЮ"}catch(_:Exception){voiceSession=false;status="НЕ УДАЛОСЬ ВКЛЮЧИТЬ МИКРОФОН"}}
+ fun launchListening(){if(!voiceSession)return;val r=recognizer;if(r==null){voiceSession=false;status="РАСПОЗНАВАНИЕ НЕДОСТУПНО";Toast.makeText(c,"На телефоне нет службы распознавания речи",Toast.LENGTH_LONG).show();return};val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU");putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,1400);putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,900)};try{r.startListening(i);status="СЛУШАЮ"}catch(_:Exception){status="ВОССТАНАВЛИВАЮ МИКРОФОН";android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},1000)}}
  fun stopWakeListener(){
   try{c.stopService(Intent(c,MilaWakeWordService::class.java).setAction(MilaWakeWordService.ACTION_STOP))}catch(_:Exception){}
  }
@@ -151,7 +151,7 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   override fun onRmsChanged(rmsdB:Float){}
   override fun onBufferReceived(buffer:ByteArray?){}
   override fun onEndOfSpeech(){if(voiceSession)status="ОБРАБАТЫВАЮ РЕЧЬ"}
-  override fun onError(error:Int){if(voiceSession){status="СЛУШАЮ";android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},650)}}
+  override fun onError(error:Int){if(voiceSession){status=when(error){SpeechRecognizer.ERROR_NO_MATCH->"НЕ РАССЛЫШАЛА, ПОВТОРИ";SpeechRecognizer.ERROR_SPEECH_TIMEOUT->"ЖДУ КОМАНДУ";SpeechRecognizer.ERROR_RECOGNIZER_BUSY->"ВОССТАНАВЛИВАЮ МИКРОФОН";else->"СНОВА СЛУШАЮ"};android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},if(error==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)1400 else 700)}}
   override fun onResults(results:Bundle?){val heard=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty();if(heard.isNotBlank()&&voiceSession){voiceInput=heard;if(page!=Page.CAMERA)page=Page.CHAT}else if(voiceSession){android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({if(voiceSession)launchListening()},350)}}
   override fun onPartialResults(partialResults:Bundle?){}
   override fun onEvent(eventType:Int,params:Bundle?){}
@@ -217,7 +217,7 @@ private fun phoneCommand(c:Context,raw:String):String?{
  if(a!=null){val h=a.groupValues[1].toInt();val m=a.groupValues[2].toInt();if(h !in 0..23||m !in 0..59)return "Проверь время";return try{c.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR,h).putExtra(AlarmClock.EXTRA_MINUTES,m).putExtra(AlarmClock.EXTRA_MESSAGE,"MILA")); "Передала время "+h+":"+ "%02d".format(m)+" в приложение часов. Подтверди будильник."}catch(_:Exception){"Не удалось открыть часы."}}
  if(q.contains("напомни")||q.contains("напоминание")){val title=raw.replace(Regex("(?i)напомни(\\s+мне)?"),"").trim().ifBlank{"Напоминание MILA"};return try{c.startActivity(Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE,title).putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME,System.currentTimeMillis()+3600000));"Открыла календарь с событием «"+title+"». Выбери дату и время и сохрани."}catch(_:Exception){"Не удалось открыть календарь."}}
  if(q.contains("будильник") && (q.contains("открой") || q.contains("запусти"))){return try{c.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS));"Открываю список будильников."}catch(_:Exception){"Не удалось открыть приложение часов."}}
- val apps=listOf("youtube" to ("YouTube" to "com.google.android.youtube"),"телеграм" to ("Telegram" to "org.telegram.messenger"),"telegram" to ("Telegram" to "org.telegram.messenger"),"whatsapp" to ("WhatsApp" to "com.whatsapp"),"ватсап" to ("WhatsApp" to "com.whatsapp"),"chrome" to ("Chrome" to "com.android.chrome"),"хром" to ("Chrome" to "com.android.chrome"),"spotify" to ("Spotify" to "com.spotify.music"))
+ val apps=listOf("youtube" to ("YouTube" to "com.google.android.youtube"),"ютуб" to ("YouTube" to "com.google.android.youtube"),"ю туб" to ("YouTube" to "com.google.android.youtube"),"телеграм" to ("Telegram" to "org.telegram.messenger"),"telegram" to ("Telegram" to "org.telegram.messenger"),"whatsapp" to ("WhatsApp" to "com.whatsapp"),"ватсап" to ("WhatsApp" to "com.whatsapp"),"chrome" to ("Chrome" to "com.android.chrome"),"хром" to ("Chrome" to "com.android.chrome"),"spotify" to ("Spotify" to "com.spotify.music"))
  if(q.contains("открой")||q.contains("запусти")){val app=apps.firstOrNull{q.contains(it.first)};if(app!=null){val i=c.packageManager.getLaunchIntentForPackage(app.second.second);if(i!=null){c.startActivity(i);return "Открываю "+app.second.first+"."};return app.second.first+" не найдено на телефоне."};if(q.contains("настройки")){c.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS));return "Открываю настройки."}}
  return null
 }
