@@ -120,10 +120,6 @@ class MilaWakeWordService : Service() {
                                 }
                                 if (utteranceId == "mila_background_reply") handler.post {
                                     phase = Phase.WAKE
-                                    updateNotification("Ответ не озвучен. Скажи «Привет, Мила»")
-                                }
-                                if (utteranceId == "mila_background_reply") handler.post {
-                                    phase = Phase.WAKE
                                     updateNotification("Готова. Скажи «Привет, Мила»")
                                 }
                             }
@@ -131,6 +127,10 @@ class MilaWakeWordService : Service() {
                                 if (utteranceId == "mila_wake_ack") handler.post {
                                     if (phase == Phase.SPEAKING) phase = Phase.COMMAND
                                     updateNotification("Слушаю твою команду")
+                                }
+                                if (utteranceId == "mila_background_reply") handler.post {
+                                    phase = Phase.WAKE
+                                    updateNotification("Ответ не озвучен. Скажи «Привет, Мила»")
                                 }
                             }
                         })
