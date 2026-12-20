@@ -265,6 +265,7 @@ val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermiss
   msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА"
   if(streamedVoiceReply)status="ОТВЕЧАЮ ГОЛОСОМ" else say(reply)
  }
+ }
  fun loadLocalAi(){
   if(!localModelReady||localAiReady||localAiBusy)return
   scope.launch{
