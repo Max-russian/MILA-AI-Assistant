@@ -36,7 +36,15 @@ If you store the model elsewhere, set `MILA_VOSK_MODEL` to its full folder path 
 Windows may ask permission to access the microphone. Also check **Settings → Privacy & security → Microphone** and select the correct Windows input device.
 
 ## AI provider setup
-For local AI, install Ollama separately and pull a model suitable for your hardware (for example `qwen2.5:3b`). Cloud mode is optional and requires a compatible provider, model, base URL, and key configured in `.env`.
+
+### Local AI with Ollama (Windows)
+1. Install Ollama from the [official Windows download](https://ollama.com/download/windows).
+2. Run `setup_ollama.bat` from the project folder. It downloads the default `qwen2.5:3b` model and checks the local Ollama API.
+3. Run `run_mila.bat`.
+
+MILA defaults to `http://127.0.0.1:11434` and model `qwen2.5:3b`. You can override these with `MILA_OLLAMA_URL` and `MILA_OLLAMA_MODEL` in `.env`.
+
+The language model is several gigabytes and is downloaded by Ollama to the PC, not stored in this GitHub repository. Cloud mode is optional and requires a compatible provider, model, base URL, and key configured in `.env`.
 
 ## Safety
 MILA does not execute arbitrary shell commands from model output. Desktop actions are restricted to an explicit allowlist. Never commit your `.env` or API keys.
