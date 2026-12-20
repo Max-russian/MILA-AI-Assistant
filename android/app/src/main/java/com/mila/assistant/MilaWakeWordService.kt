@@ -82,7 +82,11 @@ class MilaWakeWordService : Service() {
                 ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
                 if (ttsReady) {
                     try {
-                        tts?.language = Locale("ru", "RU")
+                        val russianResult = tts?.setLanguage(Locale("ru", "RU"))
+                            ?: android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED
+                        if (russianResult < android.speech.tts.TextToSpeech.LANG_AVAILABLE) {
+                            tts?.setLanguage(Locale.getDefault())
+                        }
                         tts?.setSpeechRate(0.98f)
                         tts?.setPitch(1.06f)
                         tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
