@@ -149,7 +149,7 @@ class MilaWakeWordService : Service() {
             return START_STICKY
         }
         if (running.compareAndSet(false, true)) {
-            phase = Phase.WAKE
+            phase = if (intent?.action == ACTION_RESUME_COMMAND) Phase.COMMAND else Phase.WAKE
             executor.execute {
                 try {
                     val modelFolder = ensureModel()
@@ -461,7 +461,8 @@ class MilaWakeWordService : Service() {
             .setAutoCancel(true)
             .build()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(WAKE_ID, notification)
-        updateNotification("Команда получена. Готовлю голосовой ответ")
+        phase = Phase.WAKE
+        updateNotification("Команда передана. Скажи «Привет, Мила»")
     }
 
     private fun releaseAudioEffects() {
