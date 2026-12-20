@@ -176,7 +176,11 @@ private enum class Page { HOME, CHAT, SCREEN, CAMERA, COMMANDS, SETTINGS }
   }else contactsPermission.launch(Manifest.permission.READ_CONTACTS)
   return
  }
- msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {val local=if(localAiReady)runCatching{MilaLocalAi.reply(q)}.getOrNull()?.takeIf{it.isNotBlank()}else null;local?:if(apiKey.isNotBlank())withContext(Dispatchers.IO){runCatching{askDeepSeek(apiKey,model,msgs.takeLast(20),note)}.getOrNull()?.takeIf{it.isNotBlank()}}else null?:offline(q)};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
+ msgs.add(Msg(q,true));draft="";page=Page.CHAT;busy=true;status="ДУМАЮ";scope.launch{val action=phoneCommand(c,q);val reply=if(action!=null)action else {
+  val localReply=if(localAiReady)runCatching{MilaLocalAi.reply(q)}.getOrNull()?.takeIf{it.isNotBlank()}else null
+  val cloudReply=if(localReply==null&&apiKey.isNotBlank())withContext(Dispatchers.IO){runCatching{askDeepSeek(apiKey,model,msgs.takeLast(20),note)}.getOrNull()?.takeIf{it.isNotBlank()}}else null
+  localReply?:cloudReply?:offline(q)
+};msgs.add(Msg(reply,false));busy=false;status=if(voiceSession)"ОТВЕЧАЮ" else "ГОТОВА";if(voiceSession&&voice&&ttsReady){tts.setOnUtteranceProgressListener(object:android.speech.tts.UtteranceProgressListener(){override fun onStart(id:String?){};override fun onError(id:String?){};override fun onDone(id:String?){android.os.Handler(android.os.Looper.getMainLooper()).post{if(voiceSession){status="СЛУШАЮ";launchListening()}}}});say(reply)}else{say(reply);if(voiceSession)launchListening()}}}
  fun loadLocalAi(){
   if(!localModelReady||localAiReady||localAiBusy)return
   scope.launch{
